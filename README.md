@@ -4,7 +4,7 @@ Dashboard perbandingan harga **BTC, ETH, dan SOL** di **Binance (USDT)** dan **C
 
 Fase 1 mengikuti PRD 23 November 2026 untuk BTC. **Fase 2** menambahkan ETH/SOL dan memperbaiki desain serta navigasi sesuai [PRD Pengembangan dan Redesign Fase 2](docs/PRD_FASE_2_MULTI_COIN_REDESIGN.md). Kedua dokumen sumber awal tetap tersedia.
 
-**Pelengkap proposal awal** menambahkan MongoDB, integrasi berita CryptoPanic dan transaksi pengguna dengan dana virtual. Baca [panduan berita dan transaksi](docs/NEWS_DAN_TRANSAKSI.md) untuk aktivasi token, alur Kafka, skema ledger, backup, dan pengujian, serta [hasil verifikasi modul](docs/testing-extensions.md). Halaman `/news` dan `/simulation` berada pada navigasi yang sama. Berita aktual memerlukan token akun CryptoPanic; statusnya ditampilkan terpisah dari kesehatan pipeline harga.
+**Pelengkap proposal awal** menambahkan MongoDB, berita aktual, dan transaksi pengguna dengan dana virtual. Halaman `/news` memakai CoinDesk RSS secara bawaan tanpa token. CryptoPanic tetap tersedia sebagai opsi dengan token akun. Panduan konfigurasi, alur Kafka, skema ledger, dan backup tersedia di [panduan berita dan transaksi](docs/NEWS_DAN_TRANSAKSI.md).
 
 Ikhtisar kini muat pada jendela browser normal tanpa F11. Menu membuka halaman **Ikhtisar**, **Historis**, **Alert**, **Berita**, **Transaksi simulasi**, dan **Pipeline** dalam tab browser yang sama. Harga, selisih, dan tick dikelompokkan menjadi tab pada halaman Historis. Pemilihan koin mempertahankan halaman aktif.
 
@@ -75,7 +75,7 @@ python -m venv .venv
 - Worker terpisah untuk producer, normalizer, comparator, dan historian.
 - Docker Compose untuk pipeline Kafka KRaft + Redis + TimescaleDB.
 - MongoDB untuk berita, metadata koin dan audit event; pencarian judul/ringkasan dan label sentimen sederhana.
-- Integrasi CryptoPanic API v2 dengan polling lima menit, deduplikasi, penanganan kuota dan token di sisi server.
+- CoinDesk RSS dengan polling lima menit dan deduplikasi. CryptoPanic API v2 tersedia sebagai opsi dengan kuota dan token di sisi server.
 - Saldo virtual, beli/jual simulasi, portofolio, statistik volume dan top trader; settlement atomik PostgreSQL melalui Kafka dan transactional outbox.
 
 ## Pipeline lengkap dengan Docker

@@ -23,10 +23,13 @@ def ledger(request):
 @router.get('/api/news/status')
 async def news_status(request: Request):
     market = request.app.state.market
+    provider = market.settings.news_provider
     if market.settings.app_mode=='demo':
-        return {'state':'local_test','configured':False,'mongodb':'not_used','items_are_synthetic':False}
+        return {'state':'local_test','provider':provider,'configured':False,'mongodb':'not_used','items_are_synthetic':False}
     raw = await market.state.redis.get('module:news')
     status = json.loads(raw) if raw else {'state':'starting','configured':False}
+    if status.get('provider') != provider:
+        status = {'state':'starting','provider':provider,'configured':provider=='coindesk'}
     status['last_success_age_ms'] = epoch_ms()-status['last_success_at'] if status.get('last_success_at') else None
     store = request.app.state.news
     status['mongodb'] = 'up' if store and await store.health() else 'down'
@@ -40,11 +43,12 @@ async def news(request: Request, symbol: Symbol | None=None, q: str=Query('',max
                sentiment: Literal['positive','negative','neutral'] | None=None,
                limit: int=Query(30,ge=1,le=50), offset: int=Query(0,ge=0,le=1000)):
     store = request.app.state.news
+    provider = request.app.state.market.settings.news_provider
     if store is None:
         if request.app.state.market.settings.app_mode=='demo':
-            return {'items':[],'provider':'cryptopanic','status':'local_test'}
+            return {'items':[],'provider':provider,'status':'local_test'}
         raise HTTPException(503,'MongoDB berita belum tersedia')
-    return {'items':await store.list(symbol,q,sentiment,limit,offset),'provider':'cryptopanic','synthetic':False}
+    return {'items':await store.list(symbol,q,sentiment,limit,offset,provider=provider),'provider':provider,'synthetic':False}
 
 
 @router.get('/api/simulation/users')

@@ -14,7 +14,7 @@ import httpx
 from crypto.config import get_settings
 from crypto.domain import epoch_ms
 from crypto.kafka import consume, make_producer
-from crypto.news import NewsStore, news_fingerprint, normalize_news
+from crypto.news import COINDESK_RSS_URL, NewsStore, coindesk_items, news_fingerprint, normalize_coindesk_item, normalize_news
 from crypto.observability import configure_logging
 from crypto.state import RedisState
 from crypto.trading import OrderInput, TradingStore, TradeError, UNIT, submit_order
@@ -29,35 +29,47 @@ async def news_producer(settings, state, ready):
         await producer.start()
         ready.set()
         previous = {}
-        token = settings.cryptopanic_auth_token.get_secret_value().strip()
+        crypto_panic = settings.news_provider == 'cryptopanic'
+        token = settings.cryptopanic_auth_token.get_secret_value().strip() if crypto_panic else ''
+        url = COINDESK_RSS_URL
+        params = None
+        if crypto_panic:
+            url = f'https://cryptopanic.com/api/{settings.cryptopanic_plan}/v2/posts/'
+            params = {'auth_token':token,'public':'true','currencies':','.join(settings.enabled_symbols),'kind':'news'}
         while True:
             now = epoch_ms()
-            status = {**previous, 'configured':bool(token), 'plan':settings.cryptopanic_plan,
-                      'poll_seconds':settings.news_poll_seconds, 'monthly_limit':settings.cryptopanic_monthly_limit}
-            if not token:
+            status = {**previous, 'provider':settings.news_provider, 'configured':not crypto_panic or bool(token),
+                      'poll_seconds':settings.news_poll_seconds}
+            status.pop('error_type', None)
+            status.pop('http_status', None)
+            if crypto_panic:
+                status.update(plan=settings.cryptopanic_plan, monthly_limit=settings.cryptopanic_monthly_limit)
+            if crypto_panic and not token:
                 status.update(state='needs_configuration', next_poll_at=None)
                 await state.redis.set('module:news',json.dumps(status))
                 await asyncio.sleep(30)
                 continue
-            month = datetime.now(UTC).strftime('%Y-%m')
-            counter = f'news:requests:{month}'
-            used = await state.redis.eval('''
+            used = 0
+            if crypto_panic:
+                month = datetime.now(UTC).strftime('%Y-%m')
+                counter = f'news:requests:{month}'
+                used = await state.redis.eval('''
                 local n=tonumber(redis.call('GET',KEYS[1]) or '0')
                 if n>=tonumber(ARGV[1]) then return -1 end
                 redis.call('INCR',KEYS[1]);redis.call('EXPIRE',KEYS[1],3456000)
                 return n+1
-            ''',1,counter,settings.cryptopanic_monthly_limit)
+                ''',1,counter,settings.cryptopanic_monthly_limit)
+                status['requests_this_month'] = max(0,used)
             delay = settings.news_poll_seconds
-            status.update(last_attempt_at=now, requests_this_month=max(0,used))
+            status['last_attempt_at'] = now
             if used < 0:
                 status.update(state='quota_exhausted', requests_this_month=settings.cryptopanic_monthly_limit)
                 delay = 3600
             else:
                 try:
                     async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
-                        async with client.stream('GET',f'https://cryptopanic.com/api/{settings.cryptopanic_plan}/v2/posts/',params={
-                            'auth_token':token,'public':'true','currencies':','.join(settings.enabled_symbols),'kind':'news'}) as response:
-                            if response.status_code in (401,403):
+                        async with client.stream('GET',url,params=params) as response:
+                            if crypto_panic and response.status_code in (401,403):
                                 status.update(state='auth_or_plan_error', http_status=response.status_code)
                                 delay = max(900,delay)
                             elif response.status_code == 429:
@@ -71,14 +83,20 @@ async def news_producer(settings, state, ready):
                                     body.extend(chunk)
                                     if len(body)>2_000_000:
                                         raise ValueError('News response exceeds the configured size bound')
-                                payload = json.loads(body)
-                                if not isinstance(payload,dict) or not isinstance(payload.get('results'),list):
-                                    raise ValueError('News response has no results array')
+                                if crypto_panic:
+                                    payload = json.loads(body)
+                                    if not isinstance(payload,dict) or not isinstance(payload.get('results'),list):
+                                        raise ValueError('News response has no results array')
+                                    items = payload['results'][:100]
+                                    normalize = normalize_news
+                                else:
+                                    items = coindesk_items(body)
+                                    normalize = normalize_coindesk_item
                                 published, invalid = 0, 0
-                                for raw in payload['results'][:100]:
+                                for raw in items:
                                     try:
-                                        document = normalize_news(raw,settings.news_retention_days)
-                                    except (ValueError,KeyError,TypeError,AttributeError):
+                                        document = normalize(raw,settings.news_retention_days)
+                                    except (ValueError,KeyError,TypeError,AttributeError,OverflowError):
                                         invalid += 1
                                         continue
                                     fingerprint = news_fingerprint(document)
@@ -88,7 +106,7 @@ async def news_producer(settings, state, ready):
                                     await producer.send_and_wait('news.crypto',document,key=document['id'].encode())
                                     await state.redis.set(key,fingerprint,ex=604800)
                                     published += 1
-                                if payload['results'] and invalid==len(payload['results'][:100]):
+                                if items and invalid==len(items):
                                     raise ValueError('All news items failed schema validation')
                                 status.update(state='ok',last_success_at=epoch_ms(),published_last_poll=published,
                                               invalid_last_poll=invalid,http_status=response.status_code)

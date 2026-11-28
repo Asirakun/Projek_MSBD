@@ -47,7 +47,7 @@ try {
     Write-Host "Pipeline live terverifikasi: http://127.0.0.1:$Port"
     $extensionExit = Invoke-CrossTickDocker -Executable $dockerExecutable -Arguments @('compose','exec','-T','api','python','-m','scripts.verify_extensions')
     if ($extensionExit -ne 0) { throw 'Modul MongoDB/transaksi belum siap; lihat hasil verifikasi modul.' }
-    Write-Host 'Berita aktual memerlukan token CryptoPanic. Periksa news_live_verified pada hasil di atas.'
+    Write-Host 'Periksa news_live_verified untuk status berita aktual. Sumber bawaan adalah CoinDesk RSS.'
     Write-Host 'Hentikan dengan .\stop.ps1. Database tetap disimpan.'
 } finally {
     $env:API_PORT = $previousPort

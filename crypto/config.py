@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     mongo_uri: str = Field("mongodb://localhost:27017", repr=False)
     mongo_database: str = Field("crosstick", pattern=r'^[A-Za-z][A-Za-z0-9_]{0,62}$')
+    news_provider: Literal["coindesk", "cryptopanic"] = "coindesk"
     cryptopanic_auth_token: SecretStr = SecretStr("")
     cryptopanic_plan: Literal["developer", "growth", "enterprise"] = "developer"
     news_poll_seconds: int = Field(300, ge=300, le=86400)

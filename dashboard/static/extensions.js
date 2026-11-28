@@ -32,9 +32,9 @@
     starting: "Worker berita sedang memulai koneksi.",
     auth_or_plan_error: "Akses CryptoPanic ditolak. Periksa token, paket akun, kuota, dan akses jaringan.",
     quota_exhausted: "Batas permintaan bulanan yang dikonfigurasi telah tercapai. Berita tersimpan tetap tersedia.",
-    rate_limited: "CryptoPanic membatasi permintaan. Pengambilan akan dicoba kembali sesuai jadwal.",
+    rate_limited: "Sumber berita membatasi permintaan. Pengambilan akan dicoba kembali sesuai jadwal.",
     provider_error: "Sumber berita sementara bermasalah. Berita tersimpan tetap dapat dibaca.",
-    local_test: "Berita aktual tersedia saat stack live dan token CryptoPanic diaktifkan.",
+    local_test: "Berita aktual tersedia saat stack live berjalan.",
   })[status.state] || "Belum ada berita untuk filter ini. Berita baru akan muncul setelah pengambilan berhasil.";
   async function loadNews() {
     if (route.page !== "news") return;
@@ -46,6 +46,7 @@
       const [data, status] = await Promise.all([api(`/api/news?${params}`), api("/api/news/status")]);
       if (version !== newsVersion || route.page !== "news") return;
       $("newsPageTitle").textContent = `Berita terkait ${route.symbol}`;
+      $("newsProvider").textContent = ({ coindesk: "CoinDesk RSS", cryptopanic: "CryptoPanic" })[status.provider || data.provider] || "Sumber berita";
       $("newsConnection").textContent = status.last_success_at ? `Pengambilan terakhir ${date(status.last_success_at)} WIB · setiap ${status.poll_seconds / 60} menit` : "Menunggu pengambilan berita pertama";
       $("newsNotice").hidden = data.items.length > 0 && status.state === "ok";
       $("newsNotice").textContent = statusMessage(status);

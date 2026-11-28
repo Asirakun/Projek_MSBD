@@ -1,5 +1,7 @@
 # Verifikasi MongoDB, berita dan transaksi simulasi
 
+> Catatan historis sebelum CoinDesk RSS menjadi sumber bawaan. Ikuti [panduan berita saat ini](NEWS_DAN_TRANSAKSI.md) untuk konfigurasi dan pemeriksaan sumber aktif.
+
 Tanggal pemeriksaan: **28 November 2026, WIB**. Dokumen ini melengkapi laporan baseline [pipeline live](testing-live.md), yang tetap menjadi catatan pengujian sebelum modul baru ditambahkan.
 
 ## Hasil dan batas verifikasi

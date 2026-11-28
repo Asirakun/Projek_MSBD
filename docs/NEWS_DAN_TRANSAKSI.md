@@ -1,4 +1,6 @@
-# Pelengkap proposal: MongoDB, CryptoPanic dan transaksi simulasi
+# MongoDB, berita kripto dan transaksi simulasi
+
+CoinDesk RSS menggantikan CryptoPanic sebagai sumber bawaan karena akun CryptoPanic meminta paket berbayar. Pilihan ini mengubah sumber berita dari proposal awal. Pengambilan tetap melalui Kafka dan MongoDB. [Feed resmi CoinDesk](https://www.coindesk.com/coindesk-news/2021/09/17/coindesk-rss)
 
 Implementasi ini menambahkan tiga komponen proposal Oktober ke aplikasi perbandingan harga Fase 2. PostgreSQL yang digunakan tetap instance TimescaleDB yang sudah ada; tabel ledger merupakan tabel relasional biasa. Histori harga, threshold, alert selisih dan rute lama dipertahankan. MongoDB dijalankan lokal melalui Docker, dengan named volume dalam virtual disk pada D.
 
@@ -6,7 +8,7 @@ Implementasi ini menambahkan tiga komponen proposal Oktober ke aplikasi perbandi
 
 Jalankan `start.ps1`, kemudian buka:
 
-- `/news`: berita CryptoPanic, filter koin, pencarian lokal MongoDB dan sentimen.
+- `/news` menampilkan berita CoinDesk RSS, filter koin, pencarian lokal MongoDB dan sentimen. Setiap item CoinDesk menyimpan judul, nama penerbit, waktu terbit, tautan, dan metadata turunan seperti koin dan sentimen dari judul.
 - `/simulation`: tiga pengguna virtual, saldo USDT, portofolio, beli/jual manual, riwayat, volume serta top trader.
 - `/pipeline`: status Redis, TimescaleDB, MongoDB dan worker transaksi.
 
@@ -16,7 +18,13 @@ Tiga profil awal adalah Alya, Bima dan Citra, masing-masing memiliki saldo awal 
 
 Generator menghasilkan satu permintaan setiap lima detik menggunakan harga Binance yang masih segar. Tombol **Jeda generator** menghentikan pembuatan permintaan otomatis. Permintaan manual dan antrean yang sudah ada tetap diproses. Transaksi yang sudah tercatat tidak dihapus ketika generator dijeda.
 
-## Aktivasi CryptoPanic — langkah pengguna
+## CoinDesk RSS dan opsi CryptoPanic
+
+Dengan `NEWS_PROVIDER=coindesk` atau tanpa pengaturan tersebut, `start.ps1` langsung menjalankan pengambilan RSS. Gunakan `check-modules.ps1 -RequireNews` untuk memastikan worker berhasil mengambil berita dan MongoDB menyimpan dokumen dari sumber yang dipilih. Jika mengganti sumber pada stack yang sudah berjalan, jalankan `configure-news.ps1` untuk membaca ulang konfigurasi API dan worker berita.
+
+Pada uji 28 November 2026, 25 artikel CoinDesk masuk dari satu pengambilan RSS ke Kafka dan tersimpan di MongoDB. `check-modules.ps1 -RequireNews` mengembalikan `news_live_verified=true`. Halaman Berita menampilkan label CoinDesk RSS dan tautan artikel ke CoinDesk.
+
+Untuk menggunakan CryptoPanic, ikuti langkah berikut.
 
 1. Buka [CryptoPanic Developer API](https://cryptopanic.com/developers/api/), masuk atau buat akun, lalu selesaikan verifikasi akun yang diminta penyedia.
 2. Buka kembali bagian Developer/API pada akun. Periksa paket API, token dan kuota yang benar-benar diberikan. Ketersediaan akses gratis tidak diasumsikan dari proposal lama.
@@ -24,6 +32,7 @@ Generator menghasilkan satu permintaan setiap lima detik menggunakan harga Binan
 4. Isi pengaturan berikut. Ganti placeholder token secara lokal, tanpa mengirimkannya melalui chat:
 
    ```dotenv
+   NEWS_PROVIDER=cryptopanic
    CRYPTOPANIC_AUTH_TOKEN=ISI_TOKEN_AKUN_ANDA
    CRYPTOPANIC_PLAN=developer
    NEWS_POLL_SECONDS=300
@@ -38,7 +47,7 @@ Generator menghasilkan satu permintaan setiap lima detik menggunakan harga Binan
    .\configure-news.ps1
    ```
 
-   Skrip membuat ulang **hanya worker berita**, sehingga token terbaru terbaca tanpa me-restart database atau worker harga. Tidak perlu memasukkan token ke terminal.
+   Skrip memuat ulang API dan worker pengambil berita. Simpan token di `.env`.
 
 6. Tunggu sekitar 20 detik, lalu periksa:
 
@@ -75,7 +84,7 @@ Token kosong tidak memicu permintaan ke provider. Berita yang belum diterima tid
 
 ```mermaid
 flowchart LR
-  CP[CryptoPanic API v2] --> NP[News producer setiap 5 menit]
+  CP[CoinDesk RSS atau CryptoPanic API v2] --> NP[News producer setiap 5 menit]
   NP --> NK[Kafka news.crypto]
   NK --> NC[News consumer]
   NC --> M[(MongoDB news, coins, event_logs)]
@@ -96,7 +105,7 @@ MongoDB menggunakan PyMongo Async. Koleksi:
 
 | Koleksi | Data dan indeks |
 | --- | --- |
-| `news` | `_id=cryptopanic:<id>` unik; judul, ringkasan, sumber, URL publik, waktu publikasi UTC, daftar currencies, tags dan sentiment. Indeks waktu, currencies+waktu, source.domain+waktu, serta text judul/ringkasan. TTL `expires_at` default 30 hari dari publikasi. |
+| `news` | ID unik dengan awalan penyedia. CoinDesk memakai hash tautan artikel dan CryptoPanic memakai ID artikel dari API. Indeks waktu, currencies+waktu, source.domain+waktu, serta teks judul/ringkasan. TTL `expires_at` bawaan 30 hari dari publikasi. |
 | `coins` | Tiga dokumen metadata BTC/ETH/SOL, termasuk produk bursa dan label tampilan; upsert berdasarkan simbol. |
 | `event_logs` | Audit pemuatan berita dengan ID topic:partition:offset; TTL tujuh hari. Tidak menyimpan token atau seluruh respons provider. |
 

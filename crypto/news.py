@@ -2,13 +2,17 @@
 
 import hashlib
 import re
+import xml.etree.ElementTree as ET
 from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from html import unescape
 from urllib.parse import parse_qsl, urlsplit
 
 from pymongo import AsyncMongoClient, DESCENDING, TEXT
 
 from crypto.assets import ASSETS, asset_payloads
+
+COINDESK_RSS_URL = 'https://www.coindesk.com/arc/outboundfeeds/rss'
 
 
 def clean_text(value, limit):
@@ -34,10 +38,13 @@ def sentiment(title, content):
             'score': score, 'method': 'keyword_v1', 'positive_hits': positive, 'negative_hits': negative}
 
 
-def normalize_news(raw, retention_days=30):
+def normalize_news(raw, retention_days=30, *, provider='cryptopanic'):
     external_id = raw.get('id')
-    if isinstance(external_id, bool) or not isinstance(external_id, int) or external_id <= 0:
-        raise ValueError('News id must be a positive integer')
+    if provider == 'cryptopanic':
+        if isinstance(external_id, bool) or not isinstance(external_id, int) or external_id <= 0:
+            raise ValueError('News id must be a positive integer')
+    elif provider != 'coindesk':
+        raise ValueError('Unsupported news provider')
     title = clean_text(raw.get('title'), 500)
     if not title:
         raise ValueError('News title is required')
@@ -58,11 +65,44 @@ def normalize_news(raw, retention_days=30):
     link = public_url(raw.get('original_url')) or public_url(raw.get('url'))
     if not link:
         raise ValueError('News requires a public HTTP(S) link')
-    return {'id': f'cryptopanic:{external_id}', 'provider':'cryptopanic', 'title':title, 'content':content,
+    if provider == 'coindesk':
+        url = urlsplit(link)
+        if url.scheme != 'https' or url.netloc not in ('coindesk.com', 'www.coindesk.com') or not url.path.strip('/'):
+            raise ValueError('Expected a CoinDesk article URL')
+        link = 'https://www.coindesk.com' + url.path.rstrip('/')
+        external_id = hashlib.sha256(link.encode()).hexdigest()
+        source = {'title':'CoinDesk', 'domain':'coindesk.com'}
+        content = ''
+    return {'id': f'{provider}:{external_id}', 'provider':provider, 'title':title, 'content':content,
             'source':{'title':clean_text(source.get('title'),120) or 'CryptoPanic', 'domain':clean_text(source.get('domain'),200)},
             'url':link, 'published_at':published.isoformat(), 'currencies':sorted(currencies),
             'tags':[clean_text(raw.get('kind','news'),40)], 'sentiment':sentiment(title,content),
             'expires_at':(published+timedelta(days=retention_days)).isoformat()}
+
+
+def coindesk_items(body):
+    # This feed uses UTF-8. Reject XML declarations that can define custom entities.
+    xml = body.decode('utf-8-sig')
+    if re.search(r'<!\s*(?:DOCTYPE|ENTITY)\b', xml, re.I):
+        raise ValueError('Unexpected XML document type')
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError as exc:
+        raise ValueError('Invalid CoinDesk RSS') from exc
+    channel = root.find('channel') if root.tag == 'rss' else None
+    if channel is None:
+        raise ValueError('Missing RSS channel')
+    return channel.findall('item')[:100]
+
+
+def normalize_coindesk_item(item, retention_days):
+    published = parsedate_to_datetime(item.findtext('pubDate') or '')
+    return normalize_news({
+        'title': item.findtext('title'),
+        'url': item.findtext('link'),
+        'published_at': published.isoformat(),
+        'instruments': [{'code': category.text or ''} for category in item.findall('category')],
+    }, retention_days, provider='coindesk')
 
 
 class NewsStore:
@@ -97,13 +137,17 @@ class NewsStore:
 
     async def upsert(self, payload, event_key):
         # Validate Kafka input again: only known fields are persisted, never credentials.
-        if not isinstance(payload,dict) or not str(payload.get('id','')).startswith('cryptopanic:'):
+        if not isinstance(payload,dict):
             raise ValueError('Invalid news document')
-        raw = {'id':int(payload['id'].split(':')[1]), 'title':payload['title'],
+        identifier = str(payload.get('id',''))
+        provider, _, external_id = identifier.partition(':')
+        raw = {'id':int(external_id) if provider == 'cryptopanic' else None, 'title':payload['title'],
                'description':payload.get('content',''), 'published_at':payload['published_at'],
                'source':payload['source'], 'url':payload['url'],
                'instruments':[{'code':code} for code in payload.get('currencies',[])]}
-        document = normalize_news(raw, self.settings.news_retention_days)
+        document = normalize_news(raw, self.settings.news_retention_days, provider=provider)
+        if document['id'] != identifier or payload.get('provider', provider) != provider:
+            raise ValueError('News identifier does not match the article')
         for field in ('published_at','expires_at'):
             document[field] = datetime.fromisoformat(document[field])
         now = datetime.now(UTC)
@@ -112,8 +156,8 @@ class NewsStore:
             'event_type':'news.persisted','news_id':document['id'],'created_at':now,
             'expires_at':now+timedelta(days=7)}},upsert=True)
 
-    async def list(self, symbol=None, search='', label=None, limit=30, offset=0):
-        query = {}
+    async def list(self, symbol=None, search='', label=None, limit=30, offset=0, *, provider=None):
+        query = {'provider':provider} if provider else {}
         if symbol:
             query['$or'] = [{'currencies':symbol},{'currencies':{'$size':0}}]
         if search.strip():
