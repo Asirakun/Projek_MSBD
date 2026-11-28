@@ -50,6 +50,52 @@ test('news fixture renders external titles as text and supports source links', a
   await expect(page.locator('.sentiment')).toHaveText('Positif');
 });
 
+test('news searches apply on submit and an empty match can be cleared', async ({ page }) => {
+  const article = {
+    title: 'Ethereum network update',
+    source: { title: 'CoinDesk' },
+    url: 'https://www.coindesk.com/markets/example',
+    published_at: '2026-11-28T14:00:00+00:00',
+    currencies: ['ETH'],
+    sentiment: { label: 'neutral' },
+  };
+  await page.route('**/api/news?*', route => {
+    const filters = new URL(route.request().url()).searchParams;
+    const items = filters.get('q') || filters.get('sentiment') ? [] : [article];
+    return route.fulfill({ json: { provider: 'coindesk', items } });
+  });
+  await page.route('**/api/news/status', route => route.fulfill({
+    json: { provider: 'coindesk', state: 'ok', last_success_at: Date.now(), poll_seconds: 300 },
+  }));
+  await page.goto('/news?symbol=ETH');
+  const headline = page.getByRole('link', { name: article.title });
+  const query = page.getByLabel('Cari berita');
+  const sentiment = page.getByRole('combobox', { name: 'Sentimen', exact: true });
+  const reset = page.getByRole('button', { name: 'Hapus filter' });
+  await expect(headline).toBeVisible();
+  await expect(page.locator('#newsProvider')).toHaveText('CoinDesk RSS');
+  await expect(page.locator('#pageDescription')).not.toContainText('CryptoPanic');
+  await expect(reset).toBeDisabled();
+
+  await query.fill('/news');
+  await sentiment.selectOption('positive');
+  const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/news');
+  await page.getByRole('button', { name: 'Perbarui data' }).click();
+  const refreshedFilters = new URL((await refreshed).url()).searchParams;
+  expect(refreshedFilters.get('q')).toBe('');
+  expect(refreshedFilters.has('sentiment')).toBe(false);
+  await expect(headline).toBeVisible();
+
+  await page.getByRole('button', { name: 'Terapkan', exact: true }).click();
+  await expect(page.locator('#newsNotice')).toHaveText('Tidak ada berita yang cocok. Ubah pencarian atau klik Hapus filter.');
+  await expect(headline).toHaveCount(0);
+  await reset.click();
+  await expect(query).toHaveValue('');
+  await expect(sentiment).toHaveValue('');
+  await expect(headline).toBeVisible();
+  await expect(page.locator('#newsNotice')).toBeHidden();
+});
+
 test('pending request survives reload with its original user coin and quantity', async ({ page }) => {
   await page.goto('/simulation?symbol=SOL');
   const pending = await page.evaluate(() => {

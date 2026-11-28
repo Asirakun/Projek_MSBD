@@ -6,6 +6,7 @@
   const money = value => value == null ? "—" : Number(value).toLocaleString("id-ID", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const date = value => new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(value));
   let route = { page: document.body.dataset.page, symbol: "BTC" }, newsOffset = 0, newsVersion = 0, simulationVersion = 0;
+  let newsFilters = { query: "", sentiment: "" };
   let simulationData = null, simulationTab = "portfolio", pending = null, submitting = false;
   let enabled = false;
   try { pending = JSON.parse(sessionStorage.getItem("crosstick.pendingOrder") || "null"); } catch { pending = null; }
@@ -35,21 +36,42 @@
     rate_limited: "Sumber berita membatasi permintaan. Pengambilan akan dicoba kembali sesuai jadwal.",
     provider_error: "Sumber berita sementara bermasalah. Berita tersimpan tetap dapat dibaca.",
     local_test: "Berita aktual tersedia saat stack live berjalan.",
-  })[status.state] || "Belum ada berita untuk filter ini. Berita baru akan muncul setelah pengambilan berhasil.";
+  })[status.state] || "Status pengambilan berita belum tersedia.";
+
+  function updateNewsReset() {
+    $("newsReset").disabled = !($("newsQuery").value || $("newsSentiment").value || newsFilters.query || newsFilters.sentiment);
+  }
+
+  function applyNewsFilters() {
+    newsFilters = { query: $("newsQuery").value.trim(), sentiment: $("newsSentiment").value };
+    newsOffset = 0;
+    $("newsList").scrollTop = 0;
+    updateNewsReset();
+    loadNews();
+  }
+
   async function loadNews() {
     if (route.page !== "news") return;
     const version = ++newsVersion;
     $("newsList").setAttribute("aria-busy", "true");
     try {
-      const params = new URLSearchParams({ symbol: route.symbol, q: $("newsQuery").value, offset: String(newsOffset), limit: "30" });
-      if ($("newsSentiment").value) params.set("sentiment", $("newsSentiment").value);
+      const params = new URLSearchParams({ symbol: route.symbol, q: newsFilters.query, offset: String(newsOffset), limit: "30" });
+      if (newsFilters.sentiment) params.set("sentiment", newsFilters.sentiment);
       const [data, status] = await Promise.all([api(`/api/news?${params}`), api("/api/news/status")]);
       if (version !== newsVersion || route.page !== "news") return;
       $("newsPageTitle").textContent = `Berita terkait ${route.symbol}`;
       $("newsProvider").textContent = ({ coindesk: "CoinDesk RSS", cryptopanic: "CryptoPanic" })[status.provider || data.provider] || "Sumber berita";
       $("newsConnection").textContent = status.last_success_at ? `Pengambilan terakhir ${date(status.last_success_at)} WIB · setiap ${status.poll_seconds / 60} menit` : "Menunggu pengambilan berita pertama";
-      $("newsNotice").hidden = data.items.length > 0 && status.state === "ok";
-      $("newsNotice").textContent = statusMessage(status);
+      let notice = "";
+      if (status.state !== "ok") {
+        notice = statusMessage(status);
+      } else if (data.items.length === 0) {
+        notice = newsFilters.query || newsFilters.sentiment
+          ? "Tidak ada berita yang cocok. Ubah pencarian atau klik Hapus filter."
+          : `Belum ada berita di halaman ini untuk ${route.symbol}.`;
+      }
+      $("newsNotice").hidden = !notice;
+      $("newsNotice").textContent = notice;
       $("newsList").replaceChildren(...data.items.map(item => {
         const card = node("article", null, "news-card"), heading = node("a", item.title);
         const url = new URL(item.url); if (["https:", "http:"].includes(url.protocol)) heading.href = url.href;
@@ -59,7 +81,10 @@
         const label = { positive: "Positif", negative: "Negatif", neutral: "Netral" }[item.sentiment.label] || "Netral";
         const sentiment = node("span", label, `sentiment ${item.sentiment.label}`); sentiment.title = "Analisis kata kunci sederhana";
         tags.append(node("span", item.currencies.join(" · ") || "Pasar kripto"), sentiment);
-        card.append(meta, heading, node("p", item.content || "Buka judul untuk membaca publikasi sumber."), tags); return card;
+        card.append(meta, heading);
+        if (item.content) card.append(node("p", item.content));
+        card.append(tags);
+        return card;
       }));
       $("newsPrevious").disabled = newsOffset === 0;
       $("newsNext").disabled = data.items.length < 30 || newsOffset >= 990;
@@ -133,9 +158,20 @@
   function navigate(detail) {
     if (route.symbol !== detail.symbol) newsOffset = 0;
     route = detail; loadNews(); loadSimulation();
+    updateNewsReset();
     keepPending();
   }
-  $("newsFilter").addEventListener("submit", event => { event.preventDefault(); newsOffset = 0; loadNews(); });
+  $("newsFilter").addEventListener("submit", event => {
+    event.preventDefault();
+    applyNewsFilters();
+  });
+  $("newsQuery").addEventListener("input", updateNewsReset);
+  $("newsSentiment").addEventListener("change", updateNewsReset);
+  $("newsReset").addEventListener("click", () => {
+    $("newsFilter").reset();
+    applyNewsFilters();
+    $("newsQuery").focus();
+  });
   $("newsPrevious").addEventListener("click", () => { newsOffset = Math.max(0, newsOffset - 30); loadNews(); });
   $("newsNext").addEventListener("click", () => { newsOffset += 30; loadNews(); });
   $("simulationUser").addEventListener("change", loadSimulation);

@@ -19,7 +19,7 @@
     history: { path: "/history", title: "Grafik historis", description: "Jelajahi tren harga, selisih, dan tick dalam satu halaman." },
     alerts: { path: "/alerts", title: "Alert harga", description: "Pantau alert dari koin yang dipilih dan atur ambangnya." },
     pipeline: { path: "/pipeline", title: "Status pipeline", description: "Periksa kesegaran sumber, layanan data, dan metrik pemrosesan." },
-    news: { path: "/news", title: "Berita kripto", description: "Berita CryptoPanic, sumber publikasi, dan sentimen terkait koin pilihan." },
+    news: { path: "/news", title: "Berita kripto", description: "Berita terbaru dan sentimen untuk koin pilihan." },
     simulation: { path: "/simulation", title: "Transaksi simulasi", description: "Latihan beli dan jual dengan dana virtual serta harga Binance." },
   };
   let reconnectTimer, toastTimer, historyController, historyVersion = 0, historyLoading = false;
