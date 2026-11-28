@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0d1015">
+  <meta name="robots" content="noindex">
+  <title>Masuk · CrossTick</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/login.css">
+  <script defer src="/static/login.js"></script>
+</head>
+<body>
+  <main class="login-layout">
+    <section class="market-intro" aria-labelledby="market-title">
+      <div class="wordmark" aria-label="CrossTick"><img src="/static/favicon.svg" width="42" height="42" alt=""><span>crosstick<b>.</b></span></div>
+      <div class="market-copy">
+        <h1 id="market-title">Dua bursa.<br><em>Satu pandangan.</em></h1>
+        <p>Bandingkan harga Binance dan Coinbase, jelajahi grafik historis, dan pantau alert dalam satu dashboard.</p>
+        <div class="market-sources">
+          <span><i></i>Binance</span>
+          <span><i></i>Coinbase</span>
+        </div>
+      </div>
+      <canvas id="marketArt" aria-hidden="true"></canvas>
+      <footer>MSBD Capstone</footer>
+    </section>
+
+    <section class="sign-in" aria-labelledby="sign-in-title">
+      <div class="sign-in-content">
+        <div class="mobile-wordmark wordmark" aria-label="CrossTick"><img src="/static/favicon.svg" width="42" height="42" alt=""><span>crosstick<b>.</b></span></div>
+        <h2 id="sign-in-title">Masuk ke CrossTick</h2>
+        <p>Gunakan akun Anda untuk membuka dashboard.</p>
+        <form id="loginForm" method="post" action="/auth/login">
+          <div class="field">
+            <label for="username">Nama pengguna</label>
+            <input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required>
+          </div>
+          <div class="field">
+            <label for="password">Kata sandi</label>
+            <div class="password-field">
+              <input id="password" name="password" type="password" autocomplete="current-password" maxlength="128" required>
+              <button id="togglePassword" type="button" aria-label="Tampilkan kata sandi" aria-controls="password" aria-pressed="false">Tampilkan</button>
+            </div>
+          </div>
+          <p id="loginMessage" role="alert" hidden></p>
+          <button id="loginButton" type="submit" disabled><span>Masuk</span><span aria-hidden="true">→</span></button>
+        </form>
+        <noscript><p>Aktifkan JavaScript untuk masuk ke CrossTick.</p></noscript>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

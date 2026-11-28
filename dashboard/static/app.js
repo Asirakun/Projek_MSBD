@@ -501,6 +501,7 @@
   async function bootstrap() {
     try {
       const data = await api("/api/assets"); availableAssets = data.assets;
+      $("signOutForm").hidden = !data.web_login;
       if (!availableAssets.length) throw new Error("Belum ada koin aktif");
       try { selectedSymbol = localStorage.getItem("crosstick.selectedSymbol") || data.default_symbol; } catch { selectedSymbol = data.default_symbol; }
       $("assetCount").textContent = availableAssets.length;

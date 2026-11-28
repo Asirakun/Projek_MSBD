@@ -49,6 +49,9 @@
     <div class="sidebar-bottom">
       <button class="nav-item settings-trigger"><svg><use href="#i-settings"/></svg>Pengaturan alert</button>
       <a class="nav-item" href="/docs"><svg><use href="#i-code"/></svg>Dokumentasi API<svg class="small-icon"><use href="#i-chevron"/></svg></a>
+      <form id="signOutForm" method="post" action="/auth/logout" hidden>
+        <button type="submit" class="nav-item"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 17l5-5-5-5m-6 5h11m-2-8h6v16h-6"/></svg>Keluar</button>
+      </form>
       <div class="profile"><span class="profile-avatar">MS</span><div>MSBD Capstone<small>Market analytics</small></div><span class="version">v2.0</span></div>
     </div>
   </aside>

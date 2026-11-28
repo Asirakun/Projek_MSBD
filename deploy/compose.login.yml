@@ -1,0 +1,12 @@
+services:
+  api:
+    environment:
+      CROSSTICK_LOGIN_USERNAME: ${CROSSTICK_LOGIN_USERNAME:?Set a login username in .env}
+      CROSSTICK_LOGIN_PASSWORD_HASH: ${CROSSTICK_LOGIN_PASSWORD_HASH:?Set a login password hash in .env}
+      CROSSTICK_LOGIN_SESSION_SECRET: ${CROSSTICK_LOGIN_SESSION_SECRET:?Set a login session secret in .env}
+  gateway:
+    environment:
+      CROSSTICK_LOGIN_HOST: ${CROSSTICK_LOGIN_HOST:?Set the new hostname in .env}
+      CROSSTICK_LOGIN_REDIRECT_FROM: ${CROSSTICK_LOGIN_REDIRECT_FROM:-}
+    volumes:
+      - ./deploy/Caddyfile.login:/etc/caddy/Caddyfile:ro

@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
 from pymongo.errors import PyMongoError
 
+from backend.auth import login_router
 from backend.extensions import router as extensions_router
 from crypto.news import NewsStore
 from crypto.trading import TradingStore
@@ -102,6 +103,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="CrossTick API", version="2.0.0", lifespan=lifespan)
     app.include_router(extensions_router)
+    app.include_router(login_router(
+        STATIC,
+        settings.crosstick_login_username,
+        settings.crosstick_login_password_hash.get_secret_value(),
+        settings.crosstick_login_session_secret.get_secret_value(),
+    ))
 
     def require_symbol(symbol: Symbol = "BTC") -> Symbol:
         if symbol not in settings.enabled_symbols:
@@ -151,7 +158,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/assets")
     async def assets():
-        return {"assets": [a for a in asset_payloads() if a["symbol"] in settings.enabled_symbols], "default_symbol": "BTC" if "BTC" in settings.enabled_symbols else settings.enabled_symbols[0]}
+        return {
+            "assets": [a for a in asset_payloads() if a["symbol"] in settings.enabled_symbols],
+            "default_symbol": "BTC" if "BTC" in settings.enabled_symbols else settings.enabled_symbols[0],
+            "web_login": bool(settings.crosstick_login_username),
+        }
 
     @app.get("/api/comparison/history")
     async def comparison_history(

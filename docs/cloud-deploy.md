@@ -80,3 +80,35 @@ Jika feed belum siap, periksa koneksi Binance dan Coinbase dari VM dengan `sudo 
 5. Buka nama host dari browser dan login. Periksa harga, histori, berita, dan pembaruan WebSocket. Bagikan tautan dan kredensial penilai secara privat. Login ini melindungi seluruh dashboard dengan satu akun bersama. [HTTPS Caddy](https://caddyserver.com/docs/quick-starts/https) · [Autentikasi Caddy](https://caddyserver.com/docs/caddyfile/directives/basic_auth)
 
 Layanan memakai kebijakan restart `unless-stopped` dan data disimpan pada volume Docker VM. Setelah mematikan komputer pribadi, verifikasi ulang akses dari ponsel untuk memastikan tautan bergantung pada VM.
+
+## Aktifkan halaman login CrossTick
+
+Gateway dengan halaman login memakai satu akun untuk dashboard, API, dan WebSocket. Siapkan hostname publik dan pastikan record A menunjuk ke VM. Untuk domain utama, gunakan host `@` di panel DNS.
+
+1. Bangun image API terbaru. Untuk membuat hash kata sandi, jalankan perintah berikut di VM dan masukkan kata sandi saat diminta.
+
+   ```bash
+   sudo docker compose build api
+   sudo docker compose run --rm --no-deps api python -c 'import getpass, secrets; from backend.auth import password_digest; salt = secrets.token_bytes(16); print(salt.hex() + ":" + password_digest(getpass.getpass("Kata sandi: "), salt))'
+   openssl rand -hex 32
+   ```
+
+2. Tambahkan konfigurasi ke file privat `.env`. Gunakan hasil perintah pertama sebagai hash, dan hasil `openssl` sebagai kunci sesi. Letakkan nama host lama pada `CROSSTICK_LOGIN_REDIRECT_FROM` hanya jika ingin mengalihkannya ke host baru.
+
+   ```dotenv
+   CROSSTICK_LOGIN_HOST=example.org
+   CROSSTICK_LOGIN_REDIRECT_FROM=crosstick.example.org
+   CROSSTICK_LOGIN_USERNAME='nama-pengguna'
+   CROSSTICK_LOGIN_PASSWORD_HASH=SALIN_HASH
+   CROSSTICK_LOGIN_SESSION_SECRET=SALIN_KUNCI_SESI
+   ```
+
+3. Terapkan konfigurasi. Pertahankan bind API ke loopback dan akses publik melalui Caddy. Mengganti username, hash, atau kunci sesi mengakhiri sesi yang diterbitkan sebelumnya.
+
+   ```bash
+   chmod 600 .env
+   sudo docker compose -f docker-compose.yml -f deploy/compose.cloud.yml -f deploy/compose.login.yml config --quiet
+   sudo docker compose -f docker-compose.yml -f deploy/compose.cloud.yml -f deploy/compose.login.yml up -d --no-build --wait api gateway
+   ```
+
+4. Verifikasi halaman login melalui HTTPS, masuk, periksa bahwa harga terkini tersambung, lalu keluar lewat sidebar. Jika perlu kembali ke autentikasi sebelumnya, jalankan gateway hanya dengan `docker-compose.yml` dan `deploy/compose.cloud.yml`.

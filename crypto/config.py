@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     exchange_ca_file: str | None = None
     exchange_dns_over_https: str | None = None
     log_level: str = "INFO"
+    crosstick_login_username: str = Field("", max_length=64)
+    crosstick_login_password_hash: SecretStr = SecretStr("")
+    crosstick_login_session_secret: SecretStr = SecretStr("")
     mongo_uri: str = Field("mongodb://localhost:27017", repr=False)
     mongo_database: str = Field("crosstick", pattern=r'^[A-Za-z][A-Za-z0-9_]{0,62}$')
     news_provider: Literal["coindesk", "cryptopanic"] = "coindesk"
