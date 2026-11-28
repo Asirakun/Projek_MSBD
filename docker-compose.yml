@@ -13,8 +13,10 @@ x-environment: &environment
   ALERT_COOLDOWN_SECONDS: ${ALERT_COOLDOWN_SECONDS:-30}
   RETENTION_DAYS: ${RETENTION_DAYS:-7}
   DEMO_INTERVAL_SECONDS: ${DEMO_INTERVAL_SECONDS:-0.25}
-  BINANCE_WS_URL: ${BINANCE_WS_URL:-wss://stream.binance.com:9443/ws/btcusdt@trade}
+  BINANCE_WS_URL: ${BINANCE_WS_URL:-wss://data-stream.binance.vision/ws}
   COINBASE_WS_URL: ${COINBASE_WS_URL:-wss://ws-feed.exchange.coinbase.com}
+  EXCHANGE_CA_FILE: ${EXCHANGE_CA_FILE:-}
+  EXCHANGE_DNS_OVER_HTTPS: ${EXCHANGE_DNS_OVER_HTTPS:-}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
 
 x-app: &app
@@ -23,6 +25,7 @@ x-app: &app
   restart: unless-stopped
   environment: *environment
   init: true
+  stop_grace_period: 15s
   logging:
     driver: json-file
     options:
@@ -127,14 +130,15 @@ services:
 
   api:
     <<: *app
-    ports: ["127.0.0.1:8000:8000"]
+    ports: ["127.0.0.1:${API_PORT:-8000}:8000"]
     depends_on:
       setup: {condition: service_completed_successfully}
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health',timeout=4)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready',timeout=15)"]
       interval: 10s
-      timeout: 5s
+      timeout: 16s
       retries: 5
+      start_period: 45s
 
   dashboard:
     <<: *app

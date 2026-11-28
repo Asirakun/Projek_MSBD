@@ -14,8 +14,18 @@ INSERT INTO assets(symbol,name,binance_symbol,coinbase_product) VALUES
  ('BTC','Bitcoin','BTCUSDT','BTC-USD'), ('ETH','Ethereum','ETHUSDT','ETH-USD'),
  ('SOL','Solana','SOLUSDT','SOL-USD') ON CONFLICT(symbol) DO NOTHING;
 
-ALTER TABLE price_ticks DROP CONSTRAINT IF EXISTS price_ticks_symbol_check;
-ALTER TABLE price_comparisons DROP CONSTRAINT IF EXISTS price_comparisons_symbol_check;
+-- Even a no-op DROP CONSTRAINT can be rejected on compressed hypertables.
+DO $$
+DECLARE target_table TEXT;
+DECLARE constraint_name TEXT;
+BEGIN
+  FOREACH target_table IN ARRAY ARRAY['price_ticks','price_comparisons'] LOOP
+    constraint_name := target_table || '_symbol_check';
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname=constraint_name AND conrelid=target_table::regclass) THEN
+      EXECUTE format('ALTER TABLE %I DROP CONSTRAINT %I',target_table,constraint_name);
+    END IF;
+  END LOOP;
+END $$;
 
 DO $$
 DECLARE target_table TEXT;
@@ -34,6 +44,14 @@ INSERT INTO schema_migrations(version) VALUES(2) ON CONFLICT DO NOTHING;
 COMMIT;
 
 -- Validate separately after expansion so no long scan extends the DDL transaction.
-ALTER TABLE price_ticks VALIDATE CONSTRAINT price_ticks_asset_fk;
-ALTER TABLE price_comparisons VALIDATE CONSTRAINT price_comparisons_asset_fk;
-ALTER TABLE discrepancy_alerts VALIDATE CONSTRAINT discrepancy_alerts_asset_fk;
+DO $$
+DECLARE target_table TEXT;
+DECLARE constraint_name TEXT;
+BEGIN
+  FOREACH target_table IN ARRAY ARRAY['price_ticks','price_comparisons','discrepancy_alerts'] LOOP
+    constraint_name := target_table || '_asset_fk';
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname=constraint_name AND conrelid=target_table::regclass AND NOT convalidated) THEN
+      EXECUTE format('ALTER TABLE %I VALIDATE CONSTRAINT %I',target_table,constraint_name);
+    END IF;
+  END LOOP;
+END $$;

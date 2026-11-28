@@ -26,6 +26,13 @@ def test_dashboard_and_websocket_stream(client):
     )
 
 
+def test_rapid_websocket_disconnects_release_subscriptions(client):
+    for symbol in ("BTC", "ETH", "SOL") * 5:
+        with client.websocket_connect(f"/ws/prices?symbol={symbol}") as socket:
+            assert socket.receive_json()["symbol"] == symbol
+    assert not client.app.state.market.state.subscribers
+
+
 def test_source_pause_staleness_and_recovery_without_new_ticks(client):
     with client.websocket_connect("/ws/prices") as socket:
         receive_until(socket, lambda p: p["comparison"]["status"] == "fresh")

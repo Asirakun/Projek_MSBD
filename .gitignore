@@ -13,5 +13,6 @@ artifacts/*.png
 !artifacts/dashboard-mobile.png
 !artifacts/dashboard-history.png
 !artifacts/streamlit-phase2.png
+!artifacts/live-dashboard.png
 test-results/
 playwright-report/

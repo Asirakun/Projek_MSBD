@@ -11,8 +11,10 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, 
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from asyncpg import PostgresConnectionError
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, Field
+from redis.exceptions import RedisError
 
 from crypto.config import Settings, get_settings
 from crypto.assets import Symbol, asset_payloads
@@ -20,6 +22,7 @@ from crypto.demo import DemoEngine
 from crypto.domain import SOURCES, epoch_ms
 from crypto.history import PostgresHistory, SqliteHistory
 from crypto.observability import configure_logging
+from crypto.readiness import Readiness
 from crypto.service import MarketService
 from crypto.state import MemoryState, RedisState
 
@@ -54,6 +57,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await history.start()
             service = MarketService(settings, state, history)
             app.state.market = service
+            app.state.readiness = Readiness(service)
             if settings.app_mode == "demo":
                 service.demo = DemoEngine(service)
                 await service.demo.seed_history()
@@ -69,8 +73,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-            await history.close()
-            await state.close()
+            await asyncio.gather(history.close(), state.close(), return_exceptions=True)
 
     app = FastAPI(title="CrossTick API", version="2.0.0", lifespan=lifespan)
 
@@ -103,6 +106,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.exception_handler(ConnectionError)
     async def connection_error(request: Request, exc: ConnectionError):
         return JSONResponse({"detail": "Layanan data sementara tidak tersedia"}, status_code=503)
+
+    for failure in (RedisError, PostgresConnectionError, TimeoutError):
+        app.add_exception_handler(failure, connection_error)
 
     @app.get("/", include_in_schema=False)
     @app.get("/history", include_in_schema=False)
@@ -197,12 +203,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except Exception:
             source_health = {source: {"status": "unknown", "age_ms": None} for source in SOURCES}
         sources_ok = all(value["status"] == "up" for value in source_health.values())
-        return {"status": "ok" if cache_ok and db_ok and sources_ok else "degraded",
+        result = {"status": "ok" if cache_ok and db_ok and sources_ok else "degraded",
                 "mode": settings.app_mode, "simulated": settings.simulated,
                 "services": {"latest_state": "up" if cache_ok else "down",
                              "history": "up" if db_ok else "down"},
                 "symbol": symbol, "enabled_symbols": settings.enabled_symbols,
                 "sources": source_health, "server_timestamp": epoch_ms()}
+        if settings.app_mode == "live":
+            pipeline = await app.state.readiness.check()
+            result["pipeline"] = pipeline
+            result["services"]["kafka"] = pipeline["services"].get("kafka", "unknown")
+            if pipeline["status"] != "ready":
+                result["status"] = "degraded"
+        return result
+
+    @app.get("/health/live")
+    async def liveness():
+        return {"status": "alive", "mode": settings.app_mode}
+
+    @app.get("/health/ready")
+    async def readiness():
+        result = await app.state.readiness.check()
+        return JSONResponse(result, status_code=200 if result["status"] == "ready" else 503)
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics():
@@ -262,7 +284,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     send.cancel()
                     receive.cancel()
                     await asyncio.gather(send, receive, return_exceptions=True)
-        except (WebSocketDisconnect, TimeoutError, RuntimeError):
+        except (asyncio.CancelledError, WebSocketDisconnect, TimeoutError, RuntimeError):
+            # ASGI shutdown or an immediately closing client may cancel the connection
+            # while its sender/receiver are being collected. Cleanup above still runs.
             pass
         except Exception:
             log.exception("WebSocket stream interrupted")

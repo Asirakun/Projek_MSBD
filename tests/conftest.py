@@ -1,8 +1,20 @@
+import uuid
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
 from crypto.config import Settings
+
+
+def pytest_configure(config):
+    # Keep test databases on the project drive and avoid differing Windows TEMP ACLs.
+    # Each invocation gets its own directory, including concurrent local/CI runs.
+    if config.option.basetemp is None:
+        temp_root = Path(__file__).resolve().parents[1] / ".data" / "pytest"
+        temp_root.mkdir(parents=True, exist_ok=True)
+        config.option.basetemp = str(temp_root / uuid.uuid4().hex)
 
 
 @pytest.fixture

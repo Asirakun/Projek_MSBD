@@ -8,35 +8,45 @@ Ikhtisar kini muat pada jendela browser normal tanpa F11. Menu membuka halaman *
 
 Migrasi SQLite lama membuat backup otomatis sebelum menambah simbol. Untuk TimescaleDB yang sudah berisi data, baca prosedur backup dan rollout pada PRD sebelum menjalankan setup/migrasi. Data BTC dan endpoint tanpa parameter `symbol` tetap dipertahankan.
 
-## Jalankan sekarang di Windows
+## Jalankan aplikasi live di Windows
 
-Jika dependensi sudah disiapkan dalam `.venv`, jalankan perintah berikut. Untuk clone baru, ikuti bagian **Instalasi pada komputer lain** terlebih dahulu.
+Jalur utama menggunakan **trade nyata Binance/Coinbase → Kafka → Redis + TimescaleDB → dashboard**. Aplikasi tidak mengganti sumber dengan data sintetis ketika bursa gagal tersambung. Docker Desktop harus aktif sebelum startup.
 
 ```powershell
-.\start-demo.ps1
+.\start.ps1
 ```
 
-Buka **http://127.0.0.1:8000**. Hentikan dengan `Ctrl+C` di terminal. Alternatif tanpa menjalankan skrip PowerShell:
+Buka **http://127.0.0.1:8000** setelah verifikasi berhasil. Startup memeriksa mode, membangun image, menjalankan migrasi, menunggu readiness seluruh koin, lalu mencocokkan event Kafka dengan cache dan histori yang benar-benar tersimpan. Hentikan dengan:
 
 ```powershell
-.\.venv\Scripts\python.exe -m uvicorn backend.app:app --host 127.0.0.1 --port 8000
+.\stop.ps1
 ```
 
 Jika port 8000 digunakan aplikasi lain:
 
 ```powershell
-.\start-demo.ps1 -Port 8001
+.\start.ps1 -Port 8001
 ```
 
-Mode bawaan adalah **demo lokal**: harga sintetis, state di memori, dan histori SQLite di `.data/demo.sqlite3`. Pada database kosong, satu jam histori simulasi dibuat agar grafik dapat langsung diperiksa. Label **MODE DEMO** selalu terlihat; data tersebut bukan harga bursa aktual. Riwayat SQLite tetap tersedia setelah restart.
+Mode bawaan sekarang **live**. `.env` dibuat dengan kata sandi database acak jika belum ada; file yang sudah ada dipertahankan. Simpan `.env` bersama backup dan jangan menghapusnya saat database masih dipakai. Riwayat live mulai dari trade yang diterima aplikasi; rentang sebelum aplikasi berjalan memang kosong.
+
+Pada komputer ini, Docker berada di `D:\CrossTickRuntime\Docker`, virtual disk/image/volume di `D:\CrossTickRuntime\DockerData`, swap WSL di `D:\CrossTickRuntime\wsl-swap.vhdx`, dan installer/temp di `D:\CrossTickRuntime`. Komponen Windows/WSL serta metadata profil tetap dapat memakai C. Launcher memeriksa lokasi virtual disk sebelum menarik image.
 
 ## Instalasi pada komputer lain
 
-Prasyarat: Python 3.12 dan [uv](https://docs.astral.sh/uv/). Node hanya diperlukan untuk pengujian browser.
+Untuk aplikasi lengkap: Docker Desktop/Engine, Compose v2+, akses kedua feed, dan waktu sistem tersinkron. Skrip Windows mengasumsikan penyimpanan besar pada D. Instalasi runtime Windows berikut dijalankan dari PowerShell Administrator; tidak me-restart komputer atau menyetujui ketentuan Docker secara otomatis:
+
+```powershell
+.\scripts\install-runtime.ps1
+```
+
+Buka Docker Desktop, tinjau ketentuannya, lalu jalankan `.\start.ps1`. Rincian operasi, backup, jaringan dan pemulihan tersedia pada [panduan live](docs/live-operations.md).
+
+Untuk pengembangan dan pengujian Python: Python 3.12 dan [uv](https://docs.astral.sh/uv/). Node hanya diperlukan untuk pengujian browser.
 
 ```powershell
 uv sync --frozen --python 3.12
-uv run --frozen python -m uvicorn backend.app:app --host 127.0.0.1 --port 8000
+uv run --frozen python -m pytest -q
 ```
 
 Alternatif dengan pip:
@@ -44,7 +54,7 @@ Alternatif dengan pip:
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m uvicorn backend.app:app --host 127.0.0.1 --port 8000
+.\.venv\Scripts\python.exe -m pytest -q
 ```
 
 `requirements.txt` memuat versi terkunci termasuk Streamlit; `uv.lock` mengunci seluruh dependency graph. `uv sync` memasang dependensi aplikasi inti dan dependensi pengembangan; gunakan `--all-extras` bila memerlukan shell Streamlit.
@@ -58,18 +68,17 @@ python -m venv .venv
 - Ambang alert yang dapat diubah dari dashboard; default 0,5%, cooldown 30 detik.
 - Panel alert, tabel tick terbaru, latensi P95 pemrosesan, dan throughput.
 - Ekspor CSV yang menandai apakah data merupakan simulasi.
-- Kontrol demo: naikkan harga Binance 0,8% selama 8 detik, jeda dan lanjutkan Coinbase.
+- Kontrol simulasi tersedia hanya ketika mode demo dipilih secara eksplisit untuk pengujian.
 - WebSocket dengan reconnect, REST API, health check, metrik Prometheus, dan log JSON.
 - Worker terpisah untuk producer, normalizer, comparator, dan historian.
 - Docker Compose untuk pipeline Kafka KRaft + Redis + TimescaleDB.
 
 ## Pipeline lengkap dengan Docker
 
-Prasyarat: Docker Engine/Desktop dengan Compose v2, sekitar 8 GB RAM yang tersedia, serta koneksi ke bursa untuk data aktual.
+Prasyarat: Docker Engine/Desktop dengan Compose v2+, koneksi kedua bursa dan jam sistem sinkron. Komputer pengembangan ini menggunakan batas RAM WSL 4 GB dan swap 2 GB pada D.
 
 ```powershell
-Copy-Item .env.example .env
-docker compose up --build -d
+.\start.ps1
 docker compose logs -f binance coinbase normalizer comparator historian
 ```
 
@@ -92,9 +101,19 @@ docker compose exec redis redis-cli HGETALL comparison:BTC:latest
 docker compose exec timescaledb psql -U crypto -d crypto -c "SELECT source,count(*) FROM price_ticks GROUP BY source;"
 ```
 
-`verify_pipeline` membaca API, Redis, TimescaleDB dan satu event `prices.normalized`; script keluar dengan status gagal jika API masih demo atau alur belum lengkap. Jalankan dari host menggunakan alamat `localhost` pada `.env`.
+`verify_pipeline` menolak demo maupun simulasi pipeline. Verifikasi mencakup seluruh pasangan sumber/koin, timestamp dan harga event Kafka yang sama di TimescaleDB, kemajuan cache Redis dan TTL, histori API, ekstensi TimescaleDB, hypertable, versi migrasi, serta job retensi/compression. Jalankan dari host dengan alamat `localhost` pada `.env`, atau `docker compose exec api python -m scripts.verify_pipeline` di dalam container. Untuk port 8001, gunakan `--base-url http://127.0.0.1:8001` dari host.
 
-Hentikan stack dengan `docker compose down`. Named volume mempertahankan data. Semua port Compose dibatasi ke loopback komputer lokal. Kata sandi contoh adalah untuk development lokal; konfigurasi diambil dari `.env`.
+Hentikan stack dengan `.\stop.ps1` atau `docker compose down`. Named volume mempertahankan data; jangan memakai `down -v` untuk penghentian biasa. Semua port Compose dibatasi ke loopback komputer lokal. Kata sandi contoh pada template hanya untuk development; launcher membuat kata sandi acak saat konfigurasi pertama dibuat.
+
+## Simulasi untuk pengembangan
+
+Pengujian tampilan tanpa infrastruktur tetap tersedia secara eksplisit:
+
+```powershell
+.\start-demo.ps1 -Port 8001
+```
+
+Mode ini memakai generator, memori, dan `.data/demo.sqlite3`; label **MODE DEMO** terlihat dan `/health/ready` selalu mengembalikan 503. Data SQLite lama tidak diimpor sebagai harga bursa ke TimescaleDB. Simulasi pipeline menggunakan `DATA_SOURCE=simulated` dan juga tidak dapat lolos release check.
 
 ## Dashboard Streamlit
 
@@ -142,11 +161,13 @@ Dokumentasi interaktif: **http://localhost:8000/docs**.
 | `GET /api/export?minutes=60` | Unduh histori perbandingan sebagai CSV |
 | `POST /api/demo/scenario` | Demo lokal: `{"action":"spike"}` / `pause` / `resume` |
 | `GET /health` | Status state, histori dan usia feed |
+| `GET /health/live` | Proses API dapat melayani permintaan |
+| `GET /health/ready` | 200 hanya untuk pipeline data nyata, seluruh sumber/koin dan penyimpanan siap; selain itu 503 |
 | `GET /metrics` | Metrik Prometheus proses API |
 | `WS /ws/prices` | Snapshot awal, push harga, dan pembaruan kesegaran |
 | `WS /ws/alerts` | Alert awal, event alert baru, dan heartbeat |
 
-`minutes` dibatasi 1–1440, bucket 1–300 detik, dan limit alert 1–100. Perubahan HTTP dan koneksi WebSocket dari origin lain ditolak. Aplikasi ditujukan untuk demo lokal tanpa autentikasi multi-user sesuai ruang lingkup PRD.
+`minutes` dibatasi 1–1440, bucket 1–300 detik, dan limit alert 1–100. Perubahan HTTP dan koneksi WebSocket dari origin lain ditolak. Aplikasi ditujukan untuk penggunaan pada komputer lokal tanpa autentikasi multi-user sesuai ruang lingkup PRD; konfigurasi Compose mengikat port ke loopback.
 
 ## Pengujian
 
@@ -160,7 +181,7 @@ uv run --frozen python -m scripts.check_feeds
 
 Pengujian browser menggunakan Microsoft Edge headless yang terpasang. Jika tidak ada Edge, pasang Chromium dengan `npx playwright install chromium`, lalu set `$env:PLAYWRIGHT_CHANNEL='chromium'` sebelum menjalankan pengujian. Server tes terpisah memakai port 8010 dan database baru untuk setiap run.
 
-Hasil Fase 2 tersedia di [docs/testing-phase2.md](docs/testing-phase2.md); bukti baseline Fase 1 tetap di [docs/testing.md](docs/testing.md). Target latency/uptime produksi belum boleh dianggap tercapai hanya dari tes demo lokal.
+Hasil infrastruktur nyata, restart, alert dan restore backup tersedia di [verifikasi live](docs/testing-live.md). Hasil regresi Fase 2 tersedia di [docs/testing-phase2.md](docs/testing-phase2.md); bukti baseline Fase 1 tetap di [docs/testing.md](docs/testing.md). Pengukuran lokal ini tidak merupakan pembuktian SLA jangka panjang.
 
 ## Struktur proyek
 

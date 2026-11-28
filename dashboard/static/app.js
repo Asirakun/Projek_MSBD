@@ -28,7 +28,9 @@
 
   const fmtMoney = (value) => Number.isFinite(value) ? money.format(value) : "—";
   const fmtPct = (value, digits = 2) => Number.isFinite(value) ? `${value > 0 ? "+" : ""}${value.toFixed(digits).replace(".", ",")}%` : "—%";
-  const thresholdText = (value) => value.toLocaleString("id-ID", { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+  const thresholdText = (value) => value > 0 && value < 0.001
+    ? value.toExponential(2).replace(".", ",")
+    : value.toLocaleString("id-ID", { minimumFractionDigits: 2, maximumFractionDigits: 3 });
   const icon = (name) => { const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"); const use = document.createElementNS("http://www.w3.org/2000/svg", "use"); use.setAttribute("href", `#i-${name}`); svg.append(use); return svg; };
   const text = (tag, content, className) => { const node = document.createElement(tag); node.textContent = content; if (className) node.className = className; return node; };
 
@@ -209,7 +211,7 @@
         row.append(badge, text("span", name), text("span", technology)); return row;
       }));
     }
-    $("pipelineSteps").querySelectorAll(".pipeline-step").forEach((step, i) => step.classList.toggle("warn", i === 0 ? !sourcesUp : i === 2 ? health?.services?.history !== "up" || health?.services?.latest_state !== "up" : i === 3 ? socket?.readyState !== WebSocket.OPEN : !sourcesUp));
+    $("pipelineSteps").querySelectorAll(".pipeline-step").forEach((step, i) => step.classList.toggle("warn", i === 0 ? !sourcesUp : i === 1 ? (!local && health?.services?.kafka !== "up") : i === 2 ? health?.services?.history !== "up" || health?.services?.latest_state !== "up" || (!local && !snapshot.simulated && !health?.pipeline?.assets?.[selectedSymbol]?.history) : i === 3 ? socket?.readyState !== WebSocket.OPEN : !sourcesUp));
     const rows = [["Koin dipantau", `${selectedSymbol} / USD`], ["State terbaru", health?.services?.latest_state === "up" ? "Tersedia" : "Belum tersedia"], ["Penyimpanan histori", health?.services?.history === "up" ? "Tersedia" : "Belum tersedia"], ["Pembaruan dashboard", socket?.readyState === WebSocket.OPEN ? "WebSocket aktif" : "Menyambungkan"]];
     $("serviceStatus").replaceChildren(...rows.map(([label, value]) => { const row = document.createElement("div"); row.append(text("span", label), text("strong", value)); return row; }));
   }

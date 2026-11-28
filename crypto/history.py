@@ -1,5 +1,6 @@
 """Durable history adapters. Writes are idempotent for at-least-once Kafka delivery."""
 
+import asyncio
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -172,11 +173,11 @@ class PostgresHistory:
         self.pool: asyncpg.Pool | None = None
 
     async def start(self):
-        self.pool = await asyncpg.create_pool(self.dsn, min_size=1, max_size=5, command_timeout=10)
+        self.pool = await asyncpg.create_pool(self.dsn, min_size=1, max_size=5, timeout=5, command_timeout=10)
 
     async def close(self):
         if self.pool:
-            await self.pool.close()
+            await asyncio.wait_for(self.pool.close(), timeout=8)
 
     async def write_tick(self, tick: Tick):
         await self.pool.execute("""
@@ -242,3 +243,16 @@ class PostgresHistory:
             return await self.pool.fetchval("SELECT 1") == 1
         except Exception:
             return False
+
+    async def ingestion_ready(self, symbol: str) -> bool:
+        # Uses the (symbol,source,time DESC) index rather than scanning retained ticks.
+        for source in ("binance", "coinbase"):
+            if not await self.pool.fetchval("""
+                SELECT EXISTS(SELECT 1 FROM price_ticks WHERE symbol=$1 AND source=$2
+                    AND time >= NOW()-INTERVAL '30 seconds' AND time <= NOW())
+            """, symbol, source):
+                return False
+        return await self.pool.fetchval("""
+            SELECT EXISTS(SELECT 1 FROM price_comparisons WHERE symbol=$1
+                AND time >= NOW()-INTERVAL '30 seconds' AND time <= NOW())
+        """, symbol)

@@ -11,6 +11,7 @@ COPY --chown=appuser:appuser dashboard ./dashboard
 COPY --chown=appuser:appuser producers ./producers
 COPY --chown=appuser:appuser consumers ./consumers
 COPY --chown=appuser:appuser db ./db
+COPY --chown=appuser:appuser scripts ./scripts
 USER appuser
 EXPOSE 8000 8501
-CMD ["python", "-m", "uvicorn", "backend.app:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["python", "-m", "uvicorn", "backend.app:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "8"]

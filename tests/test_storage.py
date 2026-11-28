@@ -1,7 +1,5 @@
 import asyncio
 
-import pytest
-
 from crypto.domain import compare_prices, epoch_ms, make_alert
 from crypto.history import SqliteHistory
 from crypto.state import MemoryState

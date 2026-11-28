@@ -10,7 +10,8 @@ from crypto.assets import Symbol
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    app_mode: Literal["demo", "live"] = "demo"
+    # Simulation must be selected explicitly; a normal startup requires the live stores.
+    app_mode: Literal["demo", "live"] = "live"
     enabled_symbols: tuple[Symbol, ...] = Field(("BTC", "ETH", "SOL"), min_length=1, max_length=3)
     data_source: Literal["exchange", "simulated"] = "exchange"
     kafka_bootstrap_servers: str = "localhost:9092"
@@ -24,8 +25,10 @@ class Settings(BaseSettings):
     demo_db_path: str = ".data/demo.sqlite3"
     demo_interval_seconds: float = Field(0.25, ge=0.005, le=5)
     demo_seed_history: bool = True
-    binance_ws_url: str = "wss://stream.binance.com:9443/ws/btcusdt@trade"
+    binance_ws_url: str = "wss://data-stream.binance.vision/ws"
     coinbase_ws_url: str = "wss://ws-feed.exchange.coinbase.com"
+    exchange_ca_file: str | None = None
+    exchange_dns_over_https: str | None = None
     log_level: str = "INFO"
 
     @field_validator("enabled_symbols")
@@ -36,6 +39,28 @@ class Settings(BaseSettings):
         if "BTC" not in symbols:
             raise ValueError("BTC must remain enabled for Phase 1 compatibility")
         return symbols
+
+    @field_validator("binance_ws_url", "coinbase_ws_url")
+    @classmethod
+    def secure_feed_url(cls, value):
+        from urllib.parse import urlsplit
+
+        url = urlsplit(value)
+        if url.scheme != "wss" or not url.hostname or url.username or url.password:
+            raise ValueError("Exchange feeds require a wss:// URL without credentials")
+        return value
+
+    @field_validator("exchange_dns_over_https", mode="before")
+    @classmethod
+    def secure_resolver(cls, value):
+        if not value:
+            return None
+        from urllib.parse import urlsplit
+
+        url = urlsplit(value)
+        if url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment:
+            raise ValueError("DNS-over-HTTPS requires an https:// endpoint without credentials or query")
+        return value
 
     @property
     def simulated(self) -> bool:

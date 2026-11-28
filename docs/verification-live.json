@@ -1,0 +1,120 @@
+{
+  "checked_at": "2026-11-28T19:27:56.938783+07:00",
+  "scope": "Local live Binance/Coinbase BTC ETH SOL with Kafka Redis TimescaleDB",
+  "pipeline": {
+    "passed": true,
+    "simulated": false,
+    "checks": {
+      "readiness": true,
+      "timescaledb": true,
+      "hypertables": true,
+      "schema_v2": true,
+      "retention_and_compression": true,
+      "kafka_all_pairs": true
+    },
+    "assets": {
+      "BTC": {
+        "sources": {
+          "binance": {
+            "kafka_to_timescale": true,
+            "redis_advanced": true,
+            "redis_ttl": true
+          },
+          "coinbase": {
+            "kafka_to_timescale": true,
+            "redis_advanced": true,
+            "redis_ttl": true
+          }
+        },
+        "price_history": true,
+        "comparison_history": true,
+        "passed": true
+      },
+      "ETH": {
+        "sources": {
+          "binance": {
+            "kafka_to_timescale": true,
+            "redis_advanced": true,
+            "redis_ttl": true
+          },
+          "coinbase": {
+            "kafka_to_timescale": true,
+            "redis_advanced": true,
+            "redis_ttl": true
+          }
+        },
+        "price_history": true,
+        "comparison_history": true,
+        "passed": true
+      },
+      "SOL": {
+        "sources": {
+          "binance": {
+            "kafka_to_timescale": true,
+            "redis_advanced": true,
+            "redis_ttl": true
+          },
+          "coinbase": {
+            "kafka_to_timescale": true,
+            "redis_advanced": true,
+            "redis_ttl": true
+          }
+        },
+        "price_history": true,
+        "comparison_history": true,
+        "passed": true
+      }
+    }
+  },
+  "tests": {
+    "python_passed": 91,
+    "python_default_skipped_integration": 1,
+    "real_timescale_upgrade_passed": 1,
+    "regression_browser_passed": 5,
+    "live_browser_passed": 3
+  },
+  "source_recovery_and_alerts": {
+    "simulated": false,
+    "real_alert_websocket_and_audit": true,
+    "alert_id": "binance:1795864416815",
+    "source_outage_hides_invalid_comparison": true,
+    "producer_stop_seconds": 1.73,
+    "real_feed_recovers": true,
+    "recovery_seconds": 3.0,
+    "threshold_restored": true,
+    "durability_checkpoint": {
+      "time": "2026-11-28T10:59:30.663000+00:00",
+      "symbol": "BTC",
+      "source": "coinbase",
+      "price": 59206.53
+    }
+  },
+  "full_restart": {
+    "full_stack_stop_seconds": 8.75,
+    "active_websocket_closed_cleanly": true,
+    "websocket_close_code": 1012,
+    "start_with_rebuild_and_verification_seconds": 56.53,
+    "old_tick_preserved_after_full_restart": true,
+    "passed": true
+  },
+  "backup_restore": {
+    "archive_restore_succeeded": true,
+    "old_tick_restored": true,
+    "rows_restored": {
+      "price_ticks": 47845,
+      "price_comparisons": 47842,
+      "discrepancy_alerts": 1
+    },
+    "schema_version": 2,
+    "passed": true
+  },
+  "storage": {
+    "docker": "D:\\CrossTickRuntime\\Docker",
+    "virtual_disks": "D:\\CrossTickRuntime\\DockerData",
+    "swap": "D:\\CrossTickRuntime\\wsl-swap.vhdx",
+    "backup_root": ".data/backups",
+    "windows_components_and_metadata": "C drive managed by Windows"
+  },
+  "test_side_effects": "BTC threshold temporarily set to 0.000001 for a real alert and restored; one valid alert remains in audit. Coinbase producer and stack were stopped and restarted; no user volume was removed.",
+  "limits": "Single workstation verification; not a long-running availability or peak-load SLA test."
+}

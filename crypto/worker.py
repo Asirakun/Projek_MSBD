@@ -2,21 +2,20 @@
 
 import argparse
 import asyncio
-import json
 import logging
 import os
 import random
-
-import websockets
+import signal
 from prometheus_client import start_http_server
 
 from crypto.config import get_settings
-from crypto.assets import ASSETS, resolve_product
+from crypto.assets import resolve_product
 from crypto.demo import synthetic_raw
 from crypto.domain import (
     Alert, Comparison, Tick, compare_prices, epoch_ms, iso_time, make_alert, normalize_event,
 )
 from crypto.history import PostgresHistory
+from crypto.feeds import connect_feed, subscribe_feed, trade_event
 from crypto.kafka import consume, initialize_topics, make_producer
 from crypto.observability import (
     ALERTS, CONNECTION, ERRORS, LATENCY, REJECTED, TICKS, configure_logging,
@@ -60,31 +59,17 @@ async def exchange_producer(source: str, settings):
                 await asyncio.sleep(settings.demo_interval_seconds)
         delay = 0.5
         while True:
-            url = settings.binance_ws_url if source == "binance" else settings.coinbase_ws_url
             try:
-                async with websockets.connect(
-                    url, open_timeout=10, ping_interval=20, ping_timeout=20,
-                    close_timeout=5, max_queue=256,
-                ) as socket:
+                async with connect_feed(source, settings) as socket:
                     CONNECTION.labels(source).set(1)
-                    if source == "binance":
-                        await socket.send(json.dumps({"method": "SUBSCRIBE", "params": [
-                            ASSETS[symbol].binance_symbol.lower() + "@trade" for symbol in settings.enabled_symbols
-                        ], "id": 2}))
-                    else:
-                        await socket.send(json.dumps({
-                            "type": "subscribe", "product_ids": [ASSETS[symbol].coinbase_product for symbol in settings.enabled_symbols],
-                            "channels": ["matches", "heartbeat"],
-                        }))
+                    await subscribe_feed(socket, source, settings.enabled_symbols)
                     log.info("Connected to %s WebSocket", source)
                     while True:
-                        raw = json.loads(await asyncio.wait_for(socket.recv(), timeout=35))
-                        raw = raw.get("data", raw)
-                        if raw.get("type") == "error" or raw.get("e") == "serverShutdown":
-                            raise ConnectionError(f"{source} feed error: {raw}")
-                        expected = raw.get("e") == "trade" if source == "binance" else raw.get("type") == "match"
+                        raw = trade_event(await asyncio.wait_for(socket.recv(), timeout=35), source)
                         # Ignore Coinbase's last_match snapshot and heartbeats as price events.
-                        if not expected:
+                        if raw is None:
+                            continue
+                        if resolve_product(source, raw.get("s") if source == "binance" else raw.get("product_id")) not in settings.enabled_symbols:
                             continue
                         delay = 0.5
                         await send(raw)
@@ -243,13 +228,35 @@ async def run(component: str):
             delay = min(delay * 2, 10)
 
 
+async def run_until_stopped(component):
+    """Docker SIGTERM cancels the worker so acknowledged offsets and clients close."""
+    loop = asyncio.get_running_loop()
+    task = asyncio.create_task(run(component))
+    registered = []
+    try:
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            try:
+                loop.add_signal_handler(sig, task.cancel)
+                registered.append(sig)
+            except NotImplementedError:
+                # Windows keeps asyncio.run's Ctrl+C handling.
+                pass
+        await task
+    except asyncio.CancelledError:
+        if not task.cancelled():
+            raise
+    finally:
+        for sig in registered:
+            loop.remove_signal_handler(sig)
+
+
 def main(component: str | None = None):
     if component is None:
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("component", choices=["init", "binance", "coinbase", "normalizer", "comparator", "historian"])
         component = parser.parse_args().component
     try:
-        asyncio.run(run(component))
+        asyncio.run(run_until_stopped(component))
     except KeyboardInterrupt:
         pass
 

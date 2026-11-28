@@ -54,13 +54,4 @@ CREATE TABLE IF NOT EXISTS discrepancy_alerts (
 );
 SELECT create_hypertable('discrepancy_alerts', 'time', if_not_exists => TRUE, chunk_time_interval => INTERVAL '6 hours');
 
--- The pinned TimescaleDB release supports this compression API.
-ALTER TABLE price_ticks SET (timescaledb.compress, timescaledb.compress_segmentby = 'symbol,source');
-ALTER TABLE price_comparisons SET (timescaledb.compress, timescaledb.compress_segmentby = 'symbol');
-ALTER TABLE discrepancy_alerts SET (timescaledb.compress, timescaledb.compress_segmentby = 'symbol');
-SELECT add_compression_policy('price_ticks', INTERVAL '1 day', if_not_exists => TRUE);
-SELECT add_compression_policy('price_comparisons', INTERVAL '1 day', if_not_exists => TRUE);
-SELECT add_compression_policy('discrepancy_alerts', INTERVAL '1 day', if_not_exists => TRUE);
-SELECT add_retention_policy('price_ticks', INTERVAL '7 days', if_not_exists => TRUE);
-SELECT add_retention_policy('price_comparisons', INTERVAL '7 days', if_not_exists => TRUE);
-SELECT add_retention_policy('discrepancy_alerts', INTERVAL '7 days', if_not_exists => TRUE);
+-- db.setup applies migrations before enabling compression and retention policies.

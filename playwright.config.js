@@ -1,6 +1,9 @@
 const { defineConfig } = require('@playwright/test');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+process.env.TEMP = process.env.TMP = path.resolve('.data/browser-temp');
+fs.mkdirSync(process.env.TEMP, { recursive: true });
 process.env.BROWSER_TEST_RUN ||= crypto.randomUUID();
 process.env.BROWSER_TEST_PID_FILE = path.resolve(`.data/browser-server-${process.env.BROWSER_TEST_RUN}.json`);
 
