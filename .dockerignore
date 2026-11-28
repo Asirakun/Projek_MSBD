@@ -3,8 +3,12 @@
 .cache
 .data
 .env
+.env.*
 node_modules
 artifacts
+docs
+tests
+scripts/benchmark_local.py
 test-results
 playwright-report
 *.docx

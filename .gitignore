@@ -2,19 +2,26 @@
 .cache/
 .data/
 .env
+.env.*
+!/.env.example
 __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
 *.log
 node_modules/
-artifacts/*.png
-!artifacts/dashboard-desktop.png
-!artifacts/dashboard-mobile.png
-!artifacts/dashboard-history.png
-!artifacts/streamlit-phase2.png
-!artifacts/live-dashboard.png
-!artifacts/extension-news.png
-!artifacts/extension-simulation.png
+artifacts/
 test-results/
 playwright-report/
+
+# Arsip dan alat lokal di luar distribusi aplikasi
+/PRD_Crypto_Cross_Source_Dashboard.docx
+/PROPOSAL PROYEK CAPSTONE.pdf
+/docs/PRD_FASE_2_MULTI_COIN_REDESIGN.md
+/docs/architecture.md
+/docs/demo-guide.md
+/docs/report.md
+/docs/testing*.md
+/docs/verification-*.json
+/config.py
+/scripts/benchmark_local.py

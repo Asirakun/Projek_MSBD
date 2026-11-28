@@ -2,13 +2,11 @@
 
 Dashboard perbandingan harga **BTC, ETH, dan SOL** di **Binance (USDT)** dan **Coinbase (USD)** untuk proyek capstone Manajemen Sistem Basis Data. Harga, selisih, kesegaran data, dan alert diperbarui melalui WebSocket.
 
-Fase 1 mengikuti PRD 23 November 2026 untuk BTC. **Fase 2** menambahkan ETH/SOL dan memperbaiki desain serta navigasi sesuai [PRD Pengembangan dan Redesign Fase 2](docs/PRD_FASE_2_MULTI_COIN_REDESIGN.md). Kedua dokumen sumber awal tetap tersedia.
-
 **Pelengkap proposal awal** menambahkan MongoDB, berita aktual, dan transaksi pengguna dengan dana virtual. Halaman `/news` memakai CoinDesk RSS secara bawaan tanpa token. CryptoPanic tetap tersedia sebagai opsi dengan token akun. Panduan konfigurasi, alur Kafka, skema ledger, dan backup tersedia di [panduan berita dan transaksi](docs/NEWS_DAN_TRANSAKSI.md).
 
 Ikhtisar kini muat pada jendela browser normal tanpa F11. Menu membuka halaman **Ikhtisar**, **Historis**, **Alert**, **Berita**, **Transaksi simulasi**, dan **Pipeline** dalam tab browser yang sama. Harga, selisih, dan tick dikelompokkan menjadi tab pada halaman Historis. Pemilihan koin mempertahankan halaman aktif.
 
-Migrasi SQLite lama membuat backup otomatis sebelum menambah simbol. Untuk TimescaleDB yang sudah berisi data, baca prosedur backup dan rollout pada PRD sebelum menjalankan setup/migrasi. Data BTC dan endpoint tanpa parameter `symbol` tetap dipertahankan.
+Migrasi SQLite lama membuat backup otomatis sebelum menambah simbol. Jika TimescaleDB sudah berisi data Fase 1, ikuti prosedur backup dan upgrade di [panduan operasi](docs/live-operations.md#upgrade-database-fase-1).
 
 ## Jalankan aplikasi live di Windows
 
@@ -51,12 +49,11 @@ uv sync --frozen --python 3.12
 uv run --frozen python -m pytest -q
 ```
 
-Alternatif dengan pip:
+Untuk memasang dependensi aplikasi dengan pip, jalankan perintah berikut.
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m pytest -q
 ```
 
 `requirements.txt` memuat versi terkunci termasuk Streamlit; `uv.lock` mengunci seluruh dependency graph. `uv sync` memasang dependensi aplikasi inti dan dependensi pengembangan; gunakan `--all-extras` bila memerlukan shell Streamlit.
@@ -180,13 +177,12 @@ Dokumentasi interaktif: **http://localhost:8000/docs**.
 uv run --frozen python -m pytest -q
 npm ci
 npm run test:e2e
-uv run --frozen python -m scripts.benchmark_local
 uv run --frozen python -m scripts.check_feeds
 ```
 
 Pengujian browser menggunakan Microsoft Edge headless yang terpasang. Jika tidak ada Edge, pasang Chromium dengan `npx playwright install chromium`, lalu set `$env:PLAYWRIGHT_CHANNEL='chromium'` sebelum menjalankan pengujian. Server tes terpisah memakai port 8010 dan database baru untuk setiap run.
 
-Hasil infrastruktur nyata, restart, alert dan restore backup tersedia di [verifikasi live](docs/testing-live.md). Hasil regresi Fase 2 tersedia di [docs/testing-phase2.md](docs/testing-phase2.md); bukti baseline Fase 1 tetap di [docs/testing.md](docs/testing.md). Pengukuran lokal ini tidak merupakan pembuktian SLA jangka panjang.
+Saat stack live berjalan, gunakan `npm run test:live` untuk menguji dashboard dengan data bursa. Gunakan `.\check-modules.ps1 -RequireNews` untuk memeriksa apakah berita dari sumber aktif sudah tersimpan di MongoDB. Lihat [panduan operasi](docs/live-operations.md#verifikasi-dan-diagnosis).
 
 ## Struktur proyek
 
@@ -204,10 +200,10 @@ consumers/                 Entrypoint normalizer, comparator, historian
 dashboard/static/          Antarmuka tanpa dependensi CDN/build Node
 dashboard/app.py           Shell Streamlit opsional
 db/                        Skema, compression dan retention policy
-scripts/                   Pemeriksaan feed, pipeline dan benchmark
+scripts/                   Persiapan runtime dan verifikasi pipeline
 tests/                     Tes domain, penyimpanan, Kafka dan API
 tests/browser/             Tes browser desktop dan mobile
-docs/                      Arsitektur, laporan, panduan demo dan verifikasi
+docs/                      Panduan operasi, berita dan transaksi
 ```
 
-Lanjutkan ke [arsitektur](docs/architecture.md), [laporan teknis](docs/report.md), atau [panduan demo](docs/demo-guide.md).
+Screenshot dan hasil pengujian disimpan secara lokal di `artifacts/`. Konfigurasi pribadi dan backup disimpan di `.env` dan `.data/backups/`.
