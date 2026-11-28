@@ -8,5 +8,6 @@ services:
     environment:
       CROSSTICK_LOGIN_HOST: ${CROSSTICK_LOGIN_HOST:?Set the new hostname in .env}
       CROSSTICK_LOGIN_REDIRECT_FROM: ${CROSSTICK_LOGIN_REDIRECT_FROM:-}
+      CROSSTICK_LOGIN_LEGACY_MATCH: ${CROSSTICK_LOGIN_REDIRECT_FROM:-unused.invalid}
     volumes:
       - ./deploy/Caddyfile.login:/etc/caddy/Caddyfile:ro

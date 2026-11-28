@@ -3,7 +3,7 @@
 }
 
 {$CROSSTICK_LOGIN_HOST} {$CROSSTICK_LOGIN_REDIRECT_FROM:} {
-	@oldHost host {$CROSSTICK_LOGIN_REDIRECT_FROM:invalid}
+	@oldHost host {$CROSSTICK_LOGIN_LEGACY_MATCH:unused.invalid}
 	@public path /login /auth/login /static/login.css /static/login.js /static/favicon.svg
 	@credentials path /auth/login
 
