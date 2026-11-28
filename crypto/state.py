@@ -12,12 +12,14 @@ from crypto.domain import Alert, Comparison, Tick, epoch_ms
 
 class MemoryState:
     def __init__(self, threshold: float):
-        self.latest: dict[str, Tick] = {}
+        self.latest: dict[str, dict[str, Tick]] = {}
         self.threshold = threshold
-        self.alerts: deque[dict] = deque(maxlen=10)
+        self.alerts: dict[str, deque] = {}
         self.subscribers: set[asyncio.Queue] = set()
         self.last_alert_ms = 0
         self.last_alert_id = ""
+        self.thresholds: dict[str, float] = {}
+        self.cooldowns: dict[str, tuple[str, int]] = {}
         self.processed = 0
         self.started_at = epoch_ms()
         self.latencies: deque[float] = deque(maxlen=1000)
@@ -30,49 +32,52 @@ class MemoryState:
         pass
 
     async def put_tick(self, tick: Tick) -> bool:
-        old = self.latest.get(tick.source)
+        latest = self.latest.setdefault(tick.symbol, {})
+        old = latest.get(tick.source)
         if old and old.source_timestamp > tick.source_timestamp:
             return False
         if old and old.source_timestamp == tick.source_timestamp:
             return True
-        self.latest[tick.source] = tick
+        latest[tick.source] = tick
         self.processed += 1
         now = epoch_ms()
         self.latencies.append(max(0, now - tick.source_timestamp))
         self.arrivals.append(now)
         return True
 
-    async def get_latest(self) -> dict[str, Tick]:
+    async def get_latest(self, symbol: str = "BTC") -> dict[str, Tick]:
         return {
             source: tick
-            for source, tick in self.latest.items()
+            for source, tick in self.latest.get(symbol, {}).items()
             if epoch_ms() - tick.source_timestamp < 60_000
         }
 
-    async def get_threshold(self) -> float:
-        return self.threshold
+    async def get_threshold(self, symbol: str = "BTC") -> float:
+        return self.thresholds.get(symbol, self.threshold)
 
-    async def set_threshold(self, threshold: float):
-        self.threshold = threshold
+    async def set_threshold(self, threshold: float, symbol: str = "BTC"):
+        self.thresholds[symbol] = threshold
 
     async def save_comparison(self, comparison: Comparison):
         self.comparison = comparison
 
-    async def claim_alert(self, event_id: str, now_ms: int, cooldown: int) -> bool:
-        if self.last_alert_id == event_id:
+    async def claim_alert(self, event_id: str, now_ms: int, cooldown: int, symbol: str = "BTC") -> bool:
+        previous_id, previous_ms = self.cooldowns.get(symbol, ("", 0))
+        if previous_id == event_id:
             return True
-        if now_ms - self.last_alert_ms < cooldown * 1000:
+        if now_ms - previous_ms < cooldown * 1000:
             return False
-        self.last_alert_ms, self.last_alert_id = now_ms, event_id
+        self.cooldowns[symbol] = (event_id, now_ms)
         return True
 
     async def save_alert(self, alert: Alert):
-        if not any(a["id"] == alert.id for a in self.alerts):
-            self.alerts.appendleft(alert.model_dump())
+        alerts = self.alerts.setdefault(alert.symbol, deque(maxlen=10))
+        if not any(a["id"] == alert.id for a in alerts):
+            alerts.appendleft(alert.model_dump())
 
-    async def get_alerts(self, limit: int = 10) -> list[dict]:
+    async def get_alerts(self, limit: int = 10, symbol: str = "BTC") -> list[dict]:
         cutoff = epoch_ms() - 3_600_000
-        return [a for a in self.alerts if a["timestamp"] >= cutoff][:limit]
+        return [a for a in self.alerts.get(symbol, ()) if a["timestamp"] >= cutoff][:limit]
 
     async def publish(self, channel: str, payload: dict):
         event = {"channel": channel, "data": payload}
@@ -141,32 +146,32 @@ class RedisState:
         return 1
         """
         now = epoch_ms()
-        prefix = f"price:{tick.source}:BTC"
+        prefix = f"price:{tick.source}:{tick.symbol}"
         return bool(await self.redis.eval(
             script, 3, prefix, f"{prefix}:ts", f"{prefix}:event",
             tick.normalized_price_usd, tick.source_timestamp,
             tick.model_dump_json(), max(0, now - tick.source_timestamp), now,
         ))
 
-    async def get_latest(self) -> dict[str, Tick]:
-        values = await self.redis.mget("price:binance:BTC:event", "price:coinbase:BTC:event")
+    async def get_latest(self, symbol: str = "BTC") -> dict[str, Tick]:
+        values = await self.redis.mget(f"price:binance:{symbol}:event", f"price:coinbase:{symbol}:event")
         return {t.source: t for value in values if value for t in [Tick.model_validate_json(value)]}
 
-    async def get_threshold(self) -> float:
-        value = await self.redis.get("settings:threshold")
+    async def get_threshold(self, symbol: str = "BTC") -> float:
+        value = await self.redis.get("settings:threshold" if symbol == "BTC" else f"settings:threshold:{symbol}")
         return float(value) if value is not None else self.default_threshold
 
-    async def set_threshold(self, threshold: float):
-        await self.redis.set("settings:threshold", threshold)
+    async def set_threshold(self, threshold: float, symbol: str = "BTC"):
+        await self.redis.set("settings:threshold" if symbol == "BTC" else f"settings:threshold:{symbol}", threshold)
 
     async def save_comparison(self, comparison: Comparison):
         fields = {k: str(v) if v is not None else "" for k, v in comparison.model_dump().items()}
         async with self.redis.pipeline(transaction=True) as pipe:
-            pipe.hset("comparison:BTC:latest", mapping=fields)
-            pipe.expire("comparison:BTC:latest", 60)
+            pipe.hset(f"comparison:{comparison.symbol}:latest", mapping=fields)
+            pipe.expire(f"comparison:{comparison.symbol}:latest", 60)
             await pipe.execute()
 
-    async def claim_alert(self, event_id: str, now_ms: int, cooldown: int) -> bool:
+    async def claim_alert(self, event_id: str, now_ms: int, cooldown: int, symbol: str = "BTC") -> bool:
         script = """
         local existing = redis.call('GET', KEYS[1])
         if existing == ARGV[1] then return 1 end
@@ -174,7 +179,7 @@ class RedisState:
         redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
         return 1
         """
-        return bool(await self.redis.eval(script, 1, "alerts:BTC:cooldown", event_id, cooldown))
+        return bool(await self.redis.eval(script, 1, f"alerts:{symbol}:cooldown", event_id, cooldown))
 
     async def save_alert(self, alert: Alert):
         script = """
@@ -186,11 +191,11 @@ class RedisState:
         return 1
         """
         await self.redis.eval(
-            script, 2, "alerts:BTC:recent", f"alerts:seen:{alert.id}", alert.model_dump_json()
+            script, 2, f"alerts:{alert.symbol}:recent", f"alerts:seen:{alert.id}", alert.model_dump_json()
         )
 
-    async def get_alerts(self, limit: int = 10) -> list[dict]:
-        rows = await self.redis.lrange("alerts:BTC:recent", 0, limit - 1)
+    async def get_alerts(self, limit: int = 10, symbol: str = "BTC") -> list[dict]:
+        rows = await self.redis.lrange(f"alerts:{symbol}:recent", 0, limit - 1)
         return [a for row in rows if (a := json.loads(row))["timestamp"] >= epoch_ms() - 3_600_000]
 
     async def publish(self, channel: str, payload: dict):

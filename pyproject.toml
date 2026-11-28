@@ -1,6 +1,6 @@
 [project]
 name = "crypto-cross-source"
-version = "1.0.0"
+version = "2.0.0"
 description = "Real-time Binance / Coinbase price comparison capstone"
 requires-python = ">=3.12,<3.14"
 dependencies = [
@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dashboard = ["streamlit>=1.45,<2"]
+dashboard = ["streamlit>=1.67,<2"]
 
 [dependency-groups]
 dev = ["pytest>=8.3,<10", "pytest-asyncio>=0.25,<2", "ruff>=0.11,<1", "pyyaml>=6,<7"]

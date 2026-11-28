@@ -50,7 +50,7 @@ async def initialize_topics(settings):
 async def consume(settings, group: str, topics: list[str], handler, producer=None):
     consumer = AIOKafkaConsumer(
         *topics, bootstrap_servers=settings.kafka_bootstrap_servers,
-        group_id=f"crypto-{group}-v1", auto_offset_reset="earliest",
+        group_id=f"crypto-{group}-{getattr(settings, 'kafka_group_version', 'v1')}", auto_offset_reset="earliest",
         enable_auto_commit=False, max_poll_records=100,
         max_poll_interval_ms=600_000,
         # Decode inside the handler loop, so malformed JSON can be quarantined.

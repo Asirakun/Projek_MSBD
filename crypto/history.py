@@ -8,6 +8,7 @@ import aiosqlite
 import asyncpg
 
 from crypto.domain import Alert, Comparison, Tick, epoch_ms
+from crypto.assets import ASSETS
 
 
 class SqliteHistory:
@@ -35,7 +36,58 @@ class SqliteHistory:
           id TEXT PRIMARY KEY, timestamp INTEGER NOT NULL, payload TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS ix_alert_time ON discrepancy_alerts(timestamp);
         """)
+        await self._migrate_multi_asset()
         await self.prune()
+
+    async def _migrate_multi_asset(self):
+        """Atomic v1 -> v2 migration; a disk backup is taken before changing legacy data."""
+        cursor = await self.db.execute("PRAGMA table_info(price_ticks)")
+        legacy = "symbol" not in {row[1] for row in await cursor.fetchall()}
+        cursor = await self.db.execute("SELECT COUNT(*) FROM price_ticks")
+        has_data = (await cursor.fetchone())[0] > 0
+        if legacy and has_data and self.path != ":memory:":
+            backup_path = f"{self.path}.phase1-backup-{epoch_ms()}"
+            async with aiosqlite.connect(backup_path) as backup:
+                await self.db.backup(backup)
+        await self.db.execute("PRAGMA foreign_keys=OFF")
+        await self.db.execute("BEGIN IMMEDIATE")
+        try:
+            await self.db.execute("""CREATE TABLE IF NOT EXISTS assets (
+              symbol TEXT PRIMARY KEY, name TEXT NOT NULL, binance_symbol TEXT UNIQUE NOT NULL,
+              coinbase_product TEXT UNIQUE NOT NULL, enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)))""")
+            await self.db.executemany("INSERT OR IGNORE INTO assets VALUES(?,?,?,?,1)", [
+                (a.symbol, a.name, a.binance_symbol, a.coinbase_product) for a in ASSETS.values()
+            ])
+            if legacy:
+                await self.db.execute("ALTER TABLE price_ticks RENAME TO price_ticks_phase1")
+                await self.db.execute("""CREATE TABLE price_ticks (
+                  timestamp INTEGER NOT NULL, source TEXT NOT NULL, price REAL NOT NULL,
+                  quantity REAL NOT NULL, payload TEXT NOT NULL, symbol TEXT NOT NULL DEFAULT 'BTC' REFERENCES assets(symbol),
+                  PRIMARY KEY(symbol,timestamp,source))""")
+                await self.db.execute("""INSERT INTO price_ticks(timestamp,source,price,quantity,payload,symbol)
+                  SELECT timestamp,source,price,quantity,payload,'BTC' FROM price_ticks_phase1""")
+                await self.db.execute("DROP TABLE price_ticks_phase1")
+            for table in ("price_comparisons", "discrepancy_alerts"):
+                cursor = await self.db.execute(f"PRAGMA table_info({table})")
+                if "symbol" not in {row[1] for row in await cursor.fetchall()}:
+                    await self.db.execute(f"ALTER TABLE {table} ADD COLUMN symbol TEXT NOT NULL DEFAULT 'BTC' REFERENCES assets(symbol)")
+            for table in ("price_ticks", "price_comparisons", "discrepancy_alerts"):
+                await self.db.execute(f"CREATE INDEX IF NOT EXISTS ix_{table}_symbol_time ON {table}(symbol,timestamp DESC)")
+            await self.db.execute("CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY,applied_at INTEGER NOT NULL)")
+            await self.db.execute("INSERT OR IGNORE INTO schema_migrations VALUES(2,?)", (epoch_ms(),))
+            cursor = await self.db.execute("PRAGMA foreign_key_check")
+            if await cursor.fetchall():
+                raise ValueError("Asset migration failed foreign key validation")
+            await self.db.commit()
+        except BaseException:
+            await self.db.rollback()
+            raise
+        finally:
+            await self.db.execute("PRAGMA foreign_keys=ON")
+
+    async def has_symbol(self, symbol: str) -> bool:
+        cursor = await self.db.execute("SELECT 1 FROM price_ticks WHERE symbol=? LIMIT 1", (symbol,))
+        return await cursor.fetchone() is not None
 
     async def close(self):
         if self.db:
@@ -43,50 +95,50 @@ class SqliteHistory:
 
     async def write_tick(self, tick: Tick):
         await self.db.execute(
-            "INSERT OR IGNORE INTO price_ticks VALUES (?, ?, ?, ?, ?)",
+            "INSERT OR IGNORE INTO price_ticks(timestamp,source,price,quantity,payload,symbol) VALUES (?, ?, ?, ?, ?, ?)",
             (tick.source_timestamp, tick.source, tick.normalized_price_usd,
-             tick.quantity, tick.model_dump_json()),
+             tick.quantity, tick.model_dump_json(), tick.symbol),
         )
 
     async def write_comparison(self, comparison: Comparison):
         await self.db.execute(
-            "INSERT OR IGNORE INTO price_comparisons VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT OR IGNORE INTO price_comparisons(timestamp,event_id,price_binance,price_coinbase,diff,diff_pct,status,payload,symbol) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (comparison.timestamp, comparison.event_id, comparison.price_binance,
              comparison.price_coinbase, comparison.diff, comparison.diff_pct,
-             comparison.status, comparison.model_dump_json()),
+             comparison.status, comparison.model_dump_json(), comparison.symbol),
         )
 
     async def write_alert(self, alert: Alert):
         await self.db.execute(
-            "INSERT OR IGNORE INTO discrepancy_alerts VALUES (?, ?, ?)",
-            (alert.id, alert.timestamp, alert.model_dump_json()),
+            "INSERT OR IGNORE INTO discrepancy_alerts(id,timestamp,payload,symbol) VALUES (?, ?, ?, ?)",
+            (alert.id, alert.timestamp, alert.model_dump_json(), alert.symbol),
         )
 
-    async def comparisons(self, minutes: int = 60, bucket_seconds: int = 5) -> list[dict]:
+    async def comparisons(self, minutes: int = 60, bucket_seconds: int = 5, symbol: str = "BTC") -> list[dict]:
         bucket_ms = bucket_seconds * 1000
         cursor = await self.db.execute("""
           SELECT (timestamp / ?) * ? AS timestamp,
                  AVG(price_binance) AS price_binance, AVG(price_coinbase) AS price_coinbase,
                  AVG(diff) AS diff, AVG(diff_pct) AS diff_pct, MAX(ABS(diff_pct)) AS max_abs_diff_pct,
                  COUNT(*) AS samples
-          FROM price_comparisons WHERE timestamp >= ? AND status = 'fresh'
+          FROM price_comparisons WHERE timestamp >= ? AND status = 'fresh' AND symbol = ?
           GROUP BY (timestamp / ?) ORDER BY timestamp
-        """, (bucket_ms, bucket_ms, epoch_ms() - minutes * 60_000, bucket_ms))
+        """, (bucket_ms, bucket_ms, epoch_ms() - minutes * 60_000, symbol, bucket_ms))
         return [dict(row) for row in await cursor.fetchall()]
 
-    async def ticks(self, minutes: int = 60, bucket_seconds: int = 5) -> list[dict]:
+    async def ticks(self, minutes: int = 60, bucket_seconds: int = 5, symbol: str = "BTC") -> list[dict]:
         bucket_ms = bucket_seconds * 1000
         cursor = await self.db.execute("""
           SELECT (timestamp / ?) * ? AS timestamp, source, AVG(price) AS price,
                  SUM(quantity) AS quantity, COUNT(*) AS samples
-          FROM price_ticks WHERE timestamp >= ? GROUP BY (timestamp / ?), source
+          FROM price_ticks WHERE timestamp >= ? AND symbol = ? GROUP BY (timestamp / ?), source
           ORDER BY timestamp, source
-        """, (bucket_ms, bucket_ms, epoch_ms() - minutes * 60_000, bucket_ms))
+        """, (bucket_ms, bucket_ms, epoch_ms() - minutes * 60_000, symbol, bucket_ms))
         return [dict(row) for row in await cursor.fetchall()]
 
-    async def alerts(self, limit: int = 10) -> list[dict]:
+    async def alerts(self, limit: int = 10, symbol: str = "BTC") -> list[dict]:
         cursor = await self.db.execute(
-            "SELECT payload FROM discrepancy_alerts ORDER BY timestamp DESC LIMIT ?", (limit,)
+            "SELECT payload FROM discrepancy_alerts WHERE symbol=? ORDER BY timestamp DESC LIMIT ?", (symbol,limit),
         )
         return [json.loads(row[0]) for row in await cursor.fetchall()]
 
@@ -149,29 +201,29 @@ class PostgresHistory:
         """, _datetime(alert.timestamp), alert.id, alert.symbol, alert.diff_pct,
              alert.threshold, alert.message, alert.model_dump_json())
 
-    async def comparisons(self, minutes: int = 60, bucket_seconds: int = 5) -> list[dict]:
+    async def comparisons(self, minutes: int = 60, bucket_seconds: int = 5, symbol: str = "BTC") -> list[dict]:
         rows = await self.pool.fetch("""
           SELECT (EXTRACT(EPOCH FROM time_bucket(make_interval(secs => $1::int),time))*1000)::bigint AS timestamp,
                  AVG(price_a) AS price_binance, AVG(price_b) AS price_coinbase,
                  AVG(diff) AS diff, AVG(diff_pct) AS diff_pct,
                  MAX(ABS(diff_pct)) AS max_abs_diff_pct, COUNT(*)::int AS samples
           FROM price_comparisons WHERE time >= NOW()-make_interval(mins => $2::int)
-            AND status='fresh' GROUP BY 1 ORDER BY 1
-        """, bucket_seconds, minutes)
+            AND status='fresh' AND symbol=$3 GROUP BY 1 ORDER BY 1
+        """, bucket_seconds, minutes, symbol)
         return [dict(row) for row in rows]
 
-    async def ticks(self, minutes: int = 60, bucket_seconds: int = 5) -> list[dict]:
+    async def ticks(self, minutes: int = 60, bucket_seconds: int = 5, symbol: str = "BTC") -> list[dict]:
         rows = await self.pool.fetch("""
           SELECT (EXTRACT(EPOCH FROM time_bucket(make_interval(secs => $1::int),time))*1000)::bigint AS timestamp,
                  source,AVG(price) AS price,SUM(quantity) AS quantity,COUNT(*)::int AS samples
-          FROM price_ticks WHERE time >= NOW()-make_interval(mins => $2::int)
+          FROM price_ticks WHERE time >= NOW()-make_interval(mins => $2::int) AND symbol=$3
           GROUP BY 1,source ORDER BY 1,source
-        """, bucket_seconds, minutes)
+        """, bucket_seconds, minutes, symbol)
         return [dict(row) for row in rows]
 
-    async def alerts(self, limit: int = 10) -> list[dict]:
+    async def alerts(self, limit: int = 10, symbol: str = "BTC") -> list[dict]:
         rows = await self.pool.fetch(
-            "SELECT payload FROM discrepancy_alerts ORDER BY time DESC LIMIT $1", limit
+            "SELECT payload FROM discrepancy_alerts WHERE symbol=$2 ORDER BY time DESC LIMIT $1", limit, symbol
         )
         return [json.loads(row["payload"]) for row in rows]
 

@@ -1,5 +1,7 @@
 # Hasil verifikasi — 28 November 2026
 
+> Bukti baseline Fase 1. Untuk aplikasi terkini, lihat [verifikasi Fase 2](testing-phase2.md). Screenshot baseline ditautkan ke commit immutable; screenshot pada folder artifacts mengikuti versi aplikasi terbaru.
+
 ## Lingkungan
 
 - Windows, Python 3.12.15, Node.js 22.21.0.
@@ -29,8 +31,8 @@ Tes browser memeriksa label mode simulasi, harga segar, histori terisi, kontrol 
 
 Screenshot hasil pengujian:
 
-- [Desktop](../artifacts/dashboard-desktop.png)
-- [Ponsel](../artifacts/dashboard-mobile.png)
+- [Desktop Fase 1](https://github.com/Asirakun/Projek_MSBD/blob/39fcf59853f450af4b7b8924a3c682f477f35916/artifacts/dashboard-desktop.png)
+- [Ponsel Fase 1](https://github.com/Asirakun/Projek_MSBD/blob/39fcf59853f450af4b7b8924a3c682f477f35916/artifacts/dashboard-mobile.png)
 
 ## Benchmark lokal
 

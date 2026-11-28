@@ -2,9 +2,11 @@ name: crosstick
 
 x-environment: &environment
   APP_MODE: live
+  ENABLED_SYMBOLS: '${ENABLED_SYMBOLS:-["BTC","ETH","SOL"]}'
   DATA_SOURCE: ${DATA_SOURCE:-exchange}
   KAFKA_BOOTSTRAP_SERVERS: kafka:29092
-  REDIS_URL: redis://redis:6379/0
+  KAFKA_GROUP_VERSION: ${KAFKA_GROUP_VERSION:-v1}
+  REDIS_URL: redis://redis:6379/${REDIS_DB:-0}
   TIMESCALE_DSN: postgresql://${POSTGRES_USER:-crypto}:${POSTGRES_PASSWORD:-crypto_local_dev}@timescaledb:5432/${POSTGRES_DB:-crypto}
   DISCREPANCY_THRESHOLD: ${DISCREPANCY_THRESHOLD:-0.5}
   STALE_THRESHOLD_MS: ${STALE_THRESHOLD_MS:-1000}

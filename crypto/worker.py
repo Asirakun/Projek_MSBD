@@ -11,6 +11,7 @@ import websockets
 from prometheus_client import start_http_server
 
 from crypto.config import get_settings
+from crypto.assets import ASSETS, resolve_product
 from crypto.demo import synthetic_raw
 from crypto.domain import (
     Alert, Comparison, Tick, compare_prices, epoch_ms, iso_time, make_alert, normalize_event,
@@ -37,7 +38,7 @@ async def exchange_producer(source: str, settings):
             try:
                 await producer.send_and_wait(f"prices.{source}", {
                     "source": source, "ingested_at": ingested_at, "data": raw,
-                }, key=b"BTC")
+                }, key=resolve_product(source, raw.get("s") if source == "binance" else raw.get("product_id")).encode())
                 TICKS.labels("producer", source).inc()
                 return
             except asyncio.CancelledError:
@@ -54,7 +55,8 @@ async def exchange_producer(source: str, settings):
             CONNECTION.labels(source).set(1)
             log.info("Using SIMULATED %s data through the full Kafka pipeline", source)
             while True:
-                await send(synthetic_raw(source, epoch_ms()))
+                for symbol in settings.enabled_symbols:
+                    await send(synthetic_raw(source, epoch_ms(), symbol=symbol))
                 await asyncio.sleep(settings.demo_interval_seconds)
         delay = 0.5
         while True:
@@ -65,14 +67,19 @@ async def exchange_producer(source: str, settings):
                     close_timeout=5, max_queue=256,
                 ) as socket:
                     CONNECTION.labels(source).set(1)
-                    if source == "coinbase":
+                    if source == "binance":
+                        await socket.send(json.dumps({"method": "SUBSCRIBE", "params": [
+                            ASSETS[symbol].binance_symbol.lower() + "@trade" for symbol in settings.enabled_symbols
+                        ], "id": 2}))
+                    else:
                         await socket.send(json.dumps({
-                            "type": "subscribe", "product_ids": ["BTC-USD"],
+                            "type": "subscribe", "product_ids": [ASSETS[symbol].coinbase_product for symbol in settings.enabled_symbols],
                             "channels": ["matches", "heartbeat"],
                         }))
                     log.info("Connected to %s WebSocket", source)
                     while True:
                         raw = json.loads(await asyncio.wait_for(socket.recv(), timeout=35))
+                        raw = raw.get("data", raw)
                         if raw.get("type") == "error" or raw.get("e") == "serverShutdown":
                             raise ConnectionError(f"{source} feed error: {raw}")
                         expected = raw.get("e") == "trade" if source == "binance" else raw.get("type") == "match"
@@ -105,11 +112,14 @@ async def normalizer(settings):
         async def handle(payload, record):
             source = record.topic.rsplit(".", 1)[-1]
             tick = normalize_event(source, payload["data"], ingested_at=payload["ingested_at"])
-            key = f"normalizer:seen:{source}:{tick.source_timestamp}"
+            if tick.symbol not in settings.enabled_symbols:
+                return
+            asset_key = "" if tick.symbol == "BTC" else f"{tick.symbol}:"
+            key = f"normalizer:seen:{source}:{asset_key}{tick.source_timestamp}"
             if await state.redis.exists(key):
                 REJECTED.labels("duplicate").inc()
                 return
-            await producer.send_and_wait("prices.normalized", tick.model_dump(), key=b"BTC")
+            await producer.send_and_wait("prices.normalized", tick.model_dump(), key=tick.symbol.encode())
             # Mark AFTER publish: a crash may duplicate a normalized event, never lose it.
             await state.redis.set(key, "1", ex=120)
             TICKS.labels("normalizer", source).inc()
@@ -133,12 +143,13 @@ async def comparator(settings):
             while True:
                 await asyncio.sleep(0.5)
                 try:
-                    latest = await state.get_latest()
-                    result = compare_prices(latest, threshold=await state.get_threshold(),
-                                            stale_ms=settings.stale_threshold_ms)
-                    if result.status != "fresh":
-                        await state.save_comparison(result)
-                        await state.publish("channel:prices", await service.snapshot())
+                    for symbol in settings.enabled_symbols:
+                        latest = await state.get_latest(symbol)
+                        result = compare_prices(latest, threshold=await state.get_threshold(symbol),
+                                                stale_ms=settings.stale_threshold_ms, symbol=symbol)
+                        if result.status != "fresh":
+                            await state.save_comparison(result)
+                            await state.publish("channel:prices", await service.snapshot(symbol))
                 except asyncio.CancelledError:
                     raise
                 except Exception:
@@ -152,25 +163,26 @@ async def comparator(settings):
             if not await state.put_tick(tick):
                 REJECTED.labels("out_of_order").inc()
                 return
-            threshold = await state.get_threshold()
-            event_id = f"{tick.source}:{tick.source_timestamp}"
+            threshold = await state.get_threshold(tick.symbol)
+            prefix = "" if tick.symbol == "BTC" else f"{tick.symbol}:"
+            event_id = f"{prefix}{tick.source}:{tick.source_timestamp}"
             result = compare_prices(
-                await state.get_latest(), threshold=threshold,
+                await state.get_latest(tick.symbol), threshold=threshold,
                 stale_ms=settings.stale_threshold_ms, event_id=event_id,
             )
             # Stable history time + ID makes replay idempotent in the hypertable.
             result = result.model_copy(update={"time": iso_time(tick.source_timestamp), "timestamp": tick.source_timestamp})
-            await producer.send_and_wait("comparisons.btc", result.model_dump(), key=b"BTC")
+            await producer.send_and_wait("comparisons.btc", result.model_dump(), key=tick.symbol.encode())
             if result.threshold_exceeded and await state.claim_alert(
-                event_id, epoch_ms(), settings.alert_cooldown_seconds
+                event_id, epoch_ms(), settings.alert_cooldown_seconds, tick.symbol
             ):
                 alert = make_alert(result, threshold)
-                await producer.send_and_wait("alerts.discrepancy", alert.model_dump(), key=b"BTC")
+                await producer.send_and_wait("alerts.discrepancy", alert.model_dump(), key=tick.symbol.encode())
                 await state.save_alert(alert)
                 await state.publish("channel:alerts", alert.model_dump())
                 ALERTS.inc()
             await state.save_comparison(result)
-            await state.publish("channel:prices", await service.snapshot())
+            await state.publish("channel:prices", await service.snapshot(tick.symbol))
             TICKS.labels("comparator", tick.source).inc()
             LATENCY.observe(max(0, epoch_ms() - tick.source_timestamp) / 1000)
 

@@ -13,7 +13,7 @@ module.exports = defineConfig({
     baseURL: 'http://127.0.0.1:8010',
     browserName: 'chromium',
     channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge',
-    viewport: { width: 1440, height: 1000 },
+    viewport: { width: 1366, height: 650 },
     headless: true,
     screenshot: 'only-on-failure',
   },

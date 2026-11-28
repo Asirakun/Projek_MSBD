@@ -59,8 +59,8 @@ def test_coinbase_requires_timezone_and_match_not_last_match():
 
 def test_rejects_wrong_pair():
     raw = synthetic_raw("binance", NOW)
-    raw["s"] = "ETHUSDT"
-    with pytest.raises(ValueError, match="BTCUSDT"):
+    raw["s"] = "DOGEUSDT"
+    with pytest.raises(ValueError, match="Unsupported"):
         normalize_event("binance", raw, now_ms=NOW)
 
 

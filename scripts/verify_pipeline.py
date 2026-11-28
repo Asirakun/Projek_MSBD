@@ -15,28 +15,33 @@ from crypto.state import RedisState
 
 async def main():
     settings = get_settings()
-    checks = {}
+    checks = {"assets": {}}
     async with httpx.AsyncClient(base_url="http://127.0.0.1:8000", timeout=10) as client:
-        response = await client.get("/api/prices/latest")
-        response.raise_for_status()
-        snapshot = response.json()
-        if snapshot["mode"] != "live":
-            raise RuntimeError("API is in local demo mode. Start the Docker pipeline first.")
-        checks["api_mode"] = snapshot["mode"]
-        checks["fresh_comparison"] = snapshot["comparison"]["status"] == "fresh"
-        checks["health"] = (await client.get("/health")).json()
+        catalog = await client.get("/api/assets")
+        catalog.raise_for_status()
+        symbols = [asset["symbol"] for asset in catalog.json()["assets"]]
+        for symbol in symbols:
+            response = await client.get("/api/prices/latest", params={"symbol": symbol})
+            response.raise_for_status()
+            snapshot = response.json()
+            if snapshot["mode"] != "live":
+                raise RuntimeError("API is in local demo mode. Start the Docker pipeline first.")
+            checks["api_mode"] = snapshot["mode"]
+            checks["assets"][symbol] = {"fresh_comparison": snapshot["comparison"]["status"] == "fresh"}
     state = RedisState(settings.redis_url, settings.discrepancy_threshold)
     try:
-        await state.start()
-        latest = await state.get_latest()
-        checks["redis_sources"] = sorted(latest)
-        checks["redis_comparison"] = bool(await state.redis.hgetall("comparison:BTC:latest"))
+        await state.redis.ping()
+        for symbol in symbols:
+            latest = await state.get_latest(symbol)
+            checks["assets"][symbol]["redis_sources"] = sorted(latest)
+            checks["assets"][symbol]["redis_comparison"] = bool(await state.redis.hgetall(f"comparison:{symbol}:latest"))
     finally:
         await state.close()
     connection = await asyncpg.connect(settings.timescale_dsn)
     try:
-        checks["history_ticks"] = await connection.fetchval("SELECT count(*) FROM price_ticks WHERE time > NOW()-INTERVAL '1 minute'")
-        checks["history_comparisons"] = await connection.fetchval("SELECT count(*) FROM price_comparisons WHERE time > NOW()-INTERVAL '1 minute'")
+        for symbol in symbols:
+            checks["assets"][symbol]["history_ticks"] = await connection.fetchval("SELECT count(*) FROM price_ticks WHERE symbol=$1 AND time > NOW()-INTERVAL '1 minute'", symbol)
+            checks["assets"][symbol]["history_comparisons"] = await connection.fetchval("SELECT count(*) FROM price_comparisons WHERE symbol=$1 AND time > NOW()-INTERVAL '1 minute'", symbol)
     finally:
         await connection.close()
     consumer = AIOKafkaConsumer(
@@ -45,17 +50,21 @@ async def main():
     )
     try:
         await consumer.start()
+        seen = set()
         async with asyncio.timeout(20):
-            record = await consumer.getone()
-            tick = Tick.model_validate_json(record.value)
-            checks["kafka_normalized_tick"] = {"source": tick.source, "symbol": tick.symbol}
+            while len(seen) < len(symbols) * 2:
+                record = await consumer.getone()
+                tick = Tick.model_validate_json(record.value)
+                if tick.symbol in symbols:
+                    seen.add((tick.symbol, tick.source))
+        checks["kafka_normalized_pairs"] = sorted([f"{symbol}:{source}" for symbol, source in seen])
     finally:
         await consumer.stop()
-    checks["passed"] = all([
-        checks["fresh_comparison"], checks["redis_sources"] == ["binance", "coinbase"],
-        checks["redis_comparison"], checks["history_ticks"] > 0,
-        checks["history_comparisons"] > 0,
-    ])
+    checks["passed"] = all(
+        asset["fresh_comparison"] and asset["redis_sources"] == ["binance", "coinbase"]
+        and asset["redis_comparison"] and asset["history_ticks"] > 0 and asset["history_comparisons"] > 0
+        for asset in checks["assets"].values()
+    )
     print(json.dumps(checks, indent=2))
     return 0 if checks["passed"] else 1
 

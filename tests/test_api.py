@@ -56,7 +56,7 @@ def test_invalid_thresholds_are_rejected(client, threshold):
     assert client.put("/api/settings", json={"threshold": threshold}).status_code == 422
 
 
-@pytest.mark.parametrize("path", ["/api/comparison/history?minutes=0", "/api/prices/history?bucket_seconds=0", "/api/export?minutes=1441", "/api/alerts?limit=101"])
+@pytest.mark.parametrize("path", ["/api/comparison/history?minutes=0", "/api/prices/history?bucket_seconds=0", "/api/export?minutes=1441", "/api/export?bucket_seconds=0", "/api/export?bucket_seconds=301", "/api/alerts?limit=101"])
 def test_query_limits(client, path):
     assert client.get(path).status_code == 422
 

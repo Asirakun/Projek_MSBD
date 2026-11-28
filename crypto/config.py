@@ -1,16 +1,20 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from crypto.assets import Symbol
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     app_mode: Literal["demo", "live"] = "demo"
+    enabled_symbols: tuple[Symbol, ...] = Field(("BTC", "ETH", "SOL"), min_length=1, max_length=3)
     data_source: Literal["exchange", "simulated"] = "exchange"
     kafka_bootstrap_servers: str = "localhost:9092"
+    kafka_group_version: Literal["v1", "v2"] = "v1"
     redis_url: str = "redis://localhost:6379/0"
     timescale_dsn: str = "postgresql://crypto:crypto_local_dev@localhost:5432/crypto"
     discrepancy_threshold: float = Field(0.5, gt=0, le=100, allow_inf_nan=False)
@@ -23,6 +27,15 @@ class Settings(BaseSettings):
     binance_ws_url: str = "wss://stream.binance.com:9443/ws/btcusdt@trade"
     coinbase_ws_url: str = "wss://ws-feed.exchange.coinbase.com"
     log_level: str = "INFO"
+
+    @field_validator("enabled_symbols")
+    @classmethod
+    def unique_symbols(cls, symbols):
+        if len(symbols) != len(set(symbols)):
+            raise ValueError("Enabled symbols must be unique")
+        if "BTC" not in symbols:
+            raise ValueError("BTC must remain enabled for Phase 1 compatibility")
+        return symbols
 
     @property
     def simulated(self) -> bool:

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -15,6 +15,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, Field
 
 from crypto.config import Settings, get_settings
+from crypto.assets import Symbol, asset_payloads
 from crypto.demo import DemoEngine
 from crypto.domain import SOURCES, epoch_ms
 from crypto.history import PostgresHistory, SqliteHistory
@@ -27,7 +28,7 @@ log = logging.getLogger("api")
 
 
 class ThresholdUpdate(BaseModel):
-    threshold: float = Field(gt=0, le=100, allow_inf_nan=False)
+    threshold: float = Field(gt=0, le=100, allow_inf_nan=False, strict=True)
 
 
 class DemoScenario(BaseModel):
@@ -57,9 +58,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 service.demo = DemoEngine(service)
                 await service.demo.seed_history()
                 # Restore recent alert audit entries after a local restart.
-                for row in reversed(await history.alerts(10)):
-                    from crypto.domain import Alert
-                    await state.save_alert(Alert.model_validate(row))
+                for symbol in settings.enabled_symbols:
+                    for row in reversed(await history.alerts(10, symbol)):
+                        from crypto.domain import Alert
+                        await state.save_alert(Alert.model_validate(row))
                 tasks.append(asyncio.create_task(service.demo.run(), name="demo-prices"))
             log.info("Dashboard started: mode=%s simulated=%s", settings.app_mode, settings.simulated)
             yield
@@ -70,7 +72,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await history.close()
             await state.close()
 
-    app = FastAPI(title="CrossTick API", version="1.0.0", lifespan=lifespan)
+    app = FastAPI(title="CrossTick API", version="2.0.0", lifespan=lifespan)
+
+    def require_symbol(symbol: Symbol = "BTC") -> Symbol:
+        if symbol not in settings.enabled_symbols:
+            raise HTTPException(404, "Koin ini belum diaktifkan")
+        return symbol
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, exc: RequestValidationError):
@@ -98,82 +105,91 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse({"detail": "Layanan data sementara tidak tersedia"}, status_code=503)
 
     @app.get("/", include_in_schema=False)
+    @app.get("/history", include_in_schema=False)
+    @app.get("/alerts", include_in_schema=False)
+    @app.get("/pipeline", include_in_schema=False)
     async def dashboard():
         return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 
     @app.get("/api/prices/latest")
-    async def latest():
-        return await app.state.market.snapshot()
+    async def latest(symbol: Symbol = Depends(require_symbol)):
+        return await app.state.market.snapshot(symbol)
+
+    @app.get("/api/assets")
+    async def assets():
+        return {"assets": [a for a in asset_payloads() if a["symbol"] in settings.enabled_symbols], "default_symbol": "BTC" if "BTC" in settings.enabled_symbols else settings.enabled_symbols[0]}
 
     @app.get("/api/comparison/history")
     async def comparison_history(
         minutes: int = Query(60, ge=1, le=1440),
         bucket_seconds: int = Query(5, ge=1, le=300),
+        symbol: Symbol = Depends(require_symbol),
     ):
-        return {"symbol": "BTC", "minutes": minutes, "bucket_seconds": bucket_seconds,
+        return {"symbol": symbol, "minutes": minutes, "bucket_seconds": bucket_seconds,
                 "simulated": settings.simulated,
-                "points": await app.state.market.history.comparisons(minutes, bucket_seconds)}
+                "points": await app.state.market.history.comparisons(minutes, bucket_seconds, symbol)}
 
     @app.get("/api/prices/history")
     async def price_history(
         minutes: int = Query(60, ge=1, le=1440),
         bucket_seconds: int = Query(5, ge=1, le=300),
+        symbol: Symbol = Depends(require_symbol),
     ):
-        return {"symbol": "BTC", "simulated": settings.simulated,
-                "points": await app.state.market.history.ticks(minutes, bucket_seconds)}
+        return {"symbol": symbol, "simulated": settings.simulated,
+                "points": await app.state.market.history.ticks(minutes, bucket_seconds, symbol)}
 
     @app.get("/api/alerts")
-    async def alerts(limit: int = Query(10, ge=1, le=100)):
+    async def alerts(limit: int = Query(10, ge=1, le=100), symbol: Symbol = Depends(require_symbol)):
         # SQL is the audit source; fall back to the latest-state store on a history outage.
         try:
-            items = await app.state.market.history.alerts(limit)
+            items = await app.state.market.history.alerts(limit, symbol)
         except Exception:
             log.warning("Alert audit unavailable; returning recent cache")
-            items = await app.state.market.state.get_alerts(min(limit, 10))
-        return {"alerts": items}
+            items = await app.state.market.state.get_alerts(min(limit, 10), symbol)
+        return {"symbol": symbol, "alerts": items}
 
     @app.get("/api/settings")
-    async def read_settings():
-        return {"threshold": await app.state.market.state.get_threshold(),
+    async def read_settings(symbol: Symbol = Depends(require_symbol)):
+        return {"symbol": symbol, "threshold": await app.state.market.state.get_threshold(symbol),
                 "stale_threshold_ms": settings.stale_threshold_ms,
                 "cooldown_seconds": settings.alert_cooldown_seconds}
 
     @app.put("/api/settings")
-    async def update_settings(payload: ThresholdUpdate):
+    async def update_settings(payload: ThresholdUpdate, symbol: Symbol = Depends(require_symbol)):
         service = app.state.market
-        await service.state.set_threshold(payload.threshold)
-        await service.state.publish("channel:prices", await service.snapshot())
-        return await read_settings()
+        await service.state.set_threshold(payload.threshold, symbol)
+        await service.state.publish("channel:prices", await service.snapshot(symbol))
+        return await read_settings(symbol)
 
     @app.post("/api/demo/scenario")
-    async def scenario(payload: DemoScenario):
+    async def scenario(payload: DemoScenario, symbol: Symbol = Depends(require_symbol)):
         service = app.state.market
         if settings.app_mode != "demo" or service.demo is None:
             raise HTTPException(409, "Kontrol simulasi hanya tersedia dalam mode demo lokal")
-        service.demo.scenario(payload.action, payload.source)
-        return {"ok": True, **service.demo.status()}
+        service.demo.scenario(payload.action, payload.source, symbol)
+        return {"ok": True, "symbol": symbol, **service.demo.status(symbol)}
 
     @app.get("/api/export")
-    async def export(minutes: int = Query(60, ge=1, le=1440)):
-        points = await app.state.market.history.comparisons(minutes, 5)
+    async def export(minutes: int = Query(60, ge=1, le=1440), symbol: Symbol = Depends(require_symbol), bucket_seconds: int = Query(5, ge=1, le=300)):
+        points = await app.state.market.history.comparisons(minutes, bucket_seconds, symbol)
         out = io.StringIO(newline="")
-        fields = ["timestamp", "price_binance", "price_coinbase", "diff", "diff_pct", "max_abs_diff_pct", "samples", "simulated"]
+        fields = ["timestamp", "price_binance", "price_coinbase", "diff", "diff_pct", "max_abs_diff_pct", "samples", "simulated", "symbol"]
         writer = csv.DictWriter(out, fieldnames=fields)
         writer.writeheader()
         for point in points:
-            writer.writerow({**point, "simulated": settings.simulated})
+            writer.writerow({**point, "simulated": settings.simulated, "symbol": symbol})
         return Response(
             out.getvalue(), media_type="text/csv",
-            headers={"Content-Disposition": 'attachment; filename="crosstick-BTC-history.csv"'},
+            headers={"Content-Disposition": f'attachment; filename="crosstick-{symbol}-history.csv"'},
         )
 
     @app.get("/health")
-    async def health():
+    async def health(symbol: Symbol = Depends(require_symbol)):
         service = app.state.market
         cache_ok, db_ok = await asyncio.gather(service.state.health(), service.history.health())
         source_health = {}
         try:
-            prices = await service.state.get_latest()
+            prices = await service.state.get_latest(symbol)
             for source in SOURCES:
                 tick = prices.get(source)
                 age = max(0, epoch_ms() - tick.source_timestamp) if tick else None
@@ -185,13 +201,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "mode": settings.app_mode, "simulated": settings.simulated,
                 "services": {"latest_state": "up" if cache_ok else "down",
                              "history": "up" if db_ok else "down"},
+                "symbol": symbol, "enabled_symbols": settings.enabled_symbols,
                 "sources": source_health, "server_timestamp": epoch_ms()}
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics():
         return Response(generate_latest(), headers={"Content-Type": CONTENT_TYPE_LATEST})
 
-    async def socket_stream(websocket: WebSocket, alerts_only: bool = False):
+    async def socket_stream(websocket: WebSocket, alerts_only: bool = False, symbol: str = "BTC"):
         origin = websocket.headers.get("origin")
         if origin and urlsplit(origin).netloc != websocket.headers.get("host"):
             await websocket.close(code=1008)
@@ -202,17 +219,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # Subscribe before the snapshot so there is no snapshot-to-subscribe event gap.
             async with service.state.subscribe() as queue:
                 if alerts_only:
-                    await websocket.send_json({"type": "alerts", "alerts": await service.state.get_alerts()})
+                    await websocket.send_json({"type": "alerts", "symbol": symbol, "alerts": await service.state.get_alerts(symbol=symbol)})
                 else:
-                    await websocket.send_json(await service.snapshot())
+                    await websocket.send_json(await service.snapshot(symbol))
 
                 async def sender():
+                    deadline = asyncio.get_running_loop().time() + 1
                     while True:
                         try:
-                            event = await asyncio.wait_for(queue.get(), timeout=1)
+                            remaining = deadline - asyncio.get_running_loop().time()
+                            if remaining <= 0:
+                                raise TimeoutError
+                            event = await asyncio.wait_for(queue.get(), timeout=remaining)
                         except TimeoutError:
-                            payload = {"type": "heartbeat", "timestamp": epoch_ms()} if alerts_only else await service.snapshot()
+                            payload = {"type": "heartbeat", "symbol": symbol, "timestamp": epoch_ms()} if alerts_only else await service.snapshot(symbol)
                         else:
+                            if event["data"].get("symbol", "BTC") != symbol:
+                                continue
                             if alerts_only:
                                 if event["channel"] != "channel:alerts":
                                     continue
@@ -223,6 +246,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                 payload = event["data"]
                         # Bound stalled clients; price queues intentionally coalesce old updates.
                         await asyncio.wait_for(websocket.send_json(payload), timeout=5)
+                        deadline = asyncio.get_running_loop().time() + 1
 
                 async def receiver():
                     while True:
@@ -248,12 +272,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 pass
 
     @app.websocket("/ws/prices")
-    async def prices_socket(websocket: WebSocket):
-        await socket_stream(websocket)
+    async def prices_socket(websocket: WebSocket, symbol: Symbol = Depends(require_symbol)):
+        await socket_stream(websocket, symbol=symbol)
 
     @app.websocket("/ws/alerts")
-    async def alerts_socket(websocket: WebSocket):
-        await socket_stream(websocket, alerts_only=True)
+    async def alerts_socket(websocket: WebSocket, symbol: Symbol = Depends(require_symbol)):
+        await socket_stream(websocket, alerts_only=True, symbol=symbol)
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app

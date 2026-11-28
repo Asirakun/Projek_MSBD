@@ -11,5 +11,7 @@ node_modules/
 artifacts/*.png
 !artifacts/dashboard-desktop.png
 !artifacts/dashboard-mobile.png
+!artifacts/dashboard-history.png
+!artifacts/streamlit-phase2.png
 test-results/
 playwright-report/

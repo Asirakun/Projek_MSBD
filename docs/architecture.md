@@ -1,5 +1,7 @@
 # Arsitektur dan keputusan implementasi
 
+> Dokumen ini menjelaskan baseline Fase 1. Perubahan multi-koin, routing, migrasi dan rollout Fase 2 dijelaskan di [PRD Fase 2](PRD_FASE_2_MULTI_COIN_REDESIGN.md).
+
 ## Acuan
 
 Implementasi menggunakan PRD *Crypto Cross-Source Real-time Price Comparison Dashboard*, 23 November 2026. Proposal 16 Oktober 2026 menjelaskan cakupan sebelumnya. MongoDB, berita, simulasi transaksi pengguna, ETH dan SOL tidak diaktifkan karena berada di luar PRD yang lebih baru.

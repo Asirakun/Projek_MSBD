@@ -1,8 +1,12 @@
 # CrossTick · Crypto Cross-Source Dashboard
 
-Dashboard perbandingan harga Bitcoin **Binance BTC/USDT** dan **Coinbase BTC/USD** untuk proyek capstone Manajemen Sistem Basis Data. Harga, selisih, kesegaran data, dan alert diperbarui melalui WebSocket.
+Dashboard perbandingan harga **BTC, ETH, dan SOL** di **Binance (USDT)** dan **Coinbase (USD)** untuk proyek capstone Manajemen Sistem Basis Data. Harga, selisih, kesegaran data, dan alert diperbarui melalui WebSocket.
 
-Implementasi mengikuti **PRD 23 November 2026** di folder ini. Proposal 16 Oktober 2026 memiliki cakupan lebih lama (MongoDB, berita, tiga aset). Keputusan implementasi mengikuti PRD yang lebih baru: satu aset, dua bursa, Kafka, Redis, dan TimescaleDB. Kedua dokumen sumber tetap tersedia.
+Fase 1 mengikuti PRD 23 November 2026 untuk BTC. **Fase 2** menambahkan ETH/SOL dan memperbaiki desain serta navigasi sesuai [PRD Pengembangan dan Redesign Fase 2](docs/PRD_FASE_2_MULTI_COIN_REDESIGN.md). Kedua dokumen sumber awal tetap tersedia.
+
+Ikhtisar kini muat pada jendela browser normal tanpa F11. Menu membuka halaman **Ikhtisar**, **Historis**, **Alert**, dan **Pipeline** dalam tab browser yang sama. Harga, selisih, dan tick dikelompokkan menjadi tab pada halaman Historis. Pemilihan koin mempertahankan halaman aktif.
+
+Migrasi SQLite lama membuat backup otomatis sebelum menambah simbol. Untuk TimescaleDB yang sudah berisi data, baca prosedur backup dan rollout pada PRD sebelum menjalankan setup/migrasi. Data BTC dan endpoint tanpa parameter `symbol` tetap dipertahankan.
 
 ## Jalankan sekarang di Windows
 
@@ -47,9 +51,10 @@ python -m venv .venv
 
 ## Yang dapat digunakan
 
+- Pilihan Bitcoin, Ethereum dan Solana; cache, histori, threshold dan cooldown terpisah per koin.
 - Kartu harga Binance dan Coinbase, usia tick, dan indikator segar/basi.
 - Selisih nominal dan persentase dengan pemeriksaan timestamp kedua sumber.
-- Grafik harga dan selisih untuk 5 menit, 15 menit, atau satu jam; histori diperbarui setiap 5 detik.
+- Pilihan rentang grafik 5, 15, 30 menit serta 1, 3, 6, 12, dan 24 jam pada Ikhtisar dan Historis; histori diperbarui setiap 5 detik. Agregasi otomatis mengikuti rentang, termasuk saat ekspor CSV.
 - Ambang alert yang dapat diubah dari dashboard; default 0,5%, cooldown 30 detik.
 - Panel alert, tabel tick terbaru, latensi P95 pemrosesan, dan throughput.
 - Ekspor CSV yang menandai apakah data merupakan simulasi.
@@ -155,7 +160,7 @@ uv run --frozen python -m scripts.check_feeds
 
 Pengujian browser menggunakan Microsoft Edge headless yang terpasang. Jika tidak ada Edge, pasang Chromium dengan `npx playwright install chromium`, lalu set `$env:PLAYWRIGHT_CHANNEL='chromium'` sebelum menjalankan pengujian. Server tes terpisah memakai port 8010 dan database baru untuk setiap run.
 
-Hasil, bukti, dan batas verifikasi tersedia di [docs/testing.md](docs/testing.md). Target latency/uptime produksi belum boleh dianggap tercapai hanya dari tes demo lokal.
+Hasil Fase 2 tersedia di [docs/testing-phase2.md](docs/testing-phase2.md); bukti baseline Fase 1 tetap di [docs/testing.md](docs/testing.md). Target latency/uptime produksi belum boleh dianggap tercapai hanya dari tes demo lokal.
 
 ## Struktur proyek
 

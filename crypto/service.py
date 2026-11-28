@@ -18,33 +18,35 @@ class MarketService:
             await self.history.write_tick(tick)
             if not await self.state.put_tick(tick):
                 return
-            latest = await self.state.get_latest()
-            threshold = await self.state.get_threshold()
-            event_id = f"{tick.source}:{tick.source_timestamp}"
+            latest = await self.state.get_latest(tick.symbol)
+            threshold = await self.state.get_threshold(tick.symbol)
+            prefix = "" if tick.symbol == "BTC" else f"{tick.symbol}:"
+            event_id = f"{prefix}{tick.source}:{tick.source_timestamp}"
             comparison = compare_prices(
                 latest, threshold=threshold, stale_ms=self.settings.stale_threshold_ms,
                 event_id=event_id,
+                symbol=tick.symbol,
             ).model_copy(update={"time": iso_time(tick.source_timestamp), "timestamp": tick.source_timestamp})
             await self.state.save_comparison(comparison)
             await self.history.write_comparison(comparison)
             TICKS.labels("comparator", tick.source).inc()
             LATENCY.observe(max(0, epoch_ms() - tick.source_timestamp) / 1000)
             if comparison.threshold_exceeded and await self.state.claim_alert(
-                event_id, epoch_ms(), self.settings.alert_cooldown_seconds
+                event_id, epoch_ms(), self.settings.alert_cooldown_seconds, tick.symbol
             ):
                 alert = make_alert(comparison, threshold)
                 await self.history.write_alert(alert)
                 await self.state.save_alert(alert)
                 await self.state.publish("channel:alerts", alert.model_dump())
                 ALERTS.inc()
-            await self.state.publish("channel:prices", await self.snapshot())
+            await self.state.publish("channel:prices", await self.snapshot(tick.symbol))
 
-    async def snapshot(self) -> dict:
+    async def snapshot(self, symbol: str = "BTC") -> dict:
         now = epoch_ms()
-        latest = await self.state.get_latest()
-        threshold = await self.state.get_threshold()
+        latest = await self.state.get_latest(symbol)
+        threshold = await self.state.get_threshold(symbol)
         comparison = compare_prices(
-            latest, threshold=threshold, stale_ms=self.settings.stale_threshold_ms, now_ms=now
+            latest, threshold=threshold, stale_ms=self.settings.stale_threshold_ms, now_ms=now, symbol=symbol
         )
         prices = {}
         for source in SOURCES:
@@ -59,12 +61,12 @@ class MarketService:
             self._diagnostics = await self.state.diagnostics()
             self._diagnostics_at = now
         return {
-            "type": "snapshot", "symbol": "BTC", "mode": self.settings.app_mode,
+            "type": "snapshot", "symbol": symbol, "mode": self.settings.app_mode,
             "simulated": self.settings.simulated,
             "server_timestamp": now, "threshold": threshold,
             "stale_threshold_ms": self.settings.stale_threshold_ms,
             "cooldown_seconds": self.settings.alert_cooldown_seconds,
             "prices": prices, "comparison": comparison.model_dump(),
-            "alerts": await self.state.get_alerts(), "metrics": self._diagnostics,
-            "demo": self.demo.status() if self.demo else None,
+            "alerts": await self.state.get_alerts(symbol=symbol), "metrics": self._diagnostics,
+            "demo": self.demo.status(symbol) if self.demo else None,
         }

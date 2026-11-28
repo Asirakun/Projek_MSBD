@@ -15,6 +15,8 @@ async def setup():
     try:
         schema = Path(__file__).with_name("timescale_schema.sql").read_text(encoding="utf-8")
         await connection.execute(schema)
+        migration = Path(__file__).with_name("migrations") / "002_multi_asset.sql"
+        await connection.execute(migration.read_text(encoding="utf-8"))
         for table in ("price_ticks", "price_comparisons", "discrepancy_alerts"):
             await connection.execute("SELECT remove_retention_policy($1::regclass, if_exists => TRUE)", table)
             await connection.execute(

@@ -8,6 +8,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from crypto.assets import Symbol, resolve_product
+
 Source = Literal["binance", "coinbase"]
 SOURCES = ("binance", "coinbase")
 
@@ -23,7 +25,7 @@ def iso_time(timestamp_ms: int | None = None) -> str:
 
 class Tick(BaseModel):
     model_config = ConfigDict(frozen=True, allow_inf_nan=False)
-    symbol: Literal["BTC"] = "BTC"
+    symbol: Symbol = "BTC"
     source: Source
     price: float = Field(gt=0)
     quantity: float = Field(gt=0)
@@ -34,7 +36,7 @@ class Tick(BaseModel):
 
 
 class Comparison(BaseModel):
-    symbol: Literal["BTC"] = "BTC"
+    symbol: Symbol = "BTC"
     time: str
     timestamp: int
     price_binance: float | None = None
@@ -50,7 +52,7 @@ class Comparison(BaseModel):
 
 class Alert(BaseModel):
     id: str
-    symbol: Literal["BTC"] = "BTC"
+    symbol: Symbol = "BTC"
     time: str
     timestamp: int
     diff_pct: float
@@ -81,8 +83,9 @@ def normalize_event(
 ) -> Tick:
     now_ms = now_ms if now_ms is not None else epoch_ms()
     if source == "binance":
-        if raw.get("s") != "BTCUSDT" or raw.get("e", "trade") != "trade":
-            raise ValueError("Expected Binance BTCUSDT trade")
+        symbol = resolve_product(source, raw.get("s"))
+        if raw.get("e", "trade") != "trade":
+            raise ValueError("Expected Binance trade")
         price = _positive(raw.get("p"), "price")
         quantity = _positive(raw.get("q"), "quantity")
         raw_timestamp = raw.get("T")
@@ -91,8 +94,9 @@ def normalize_event(
         timestamp = raw_timestamp
         trade_id = str(raw.get("t", ""))
     elif source == "coinbase":
-        if raw.get("product_id") != "BTC-USD" or raw.get("type") != "match":
-            raise ValueError("Expected Coinbase BTC-USD match")
+        symbol = resolve_product(source, raw.get("product_id"))
+        if raw.get("type") != "match":
+            raise ValueError("Expected Coinbase match")
         price = _positive(raw.get("price"), "price")
         quantity = _positive(raw.get("size"), "quantity")
         try:
@@ -108,6 +112,7 @@ def normalize_event(
     if abs(timestamp - now_ms) > 60_000:
         raise ValueError("Source timestamp is more than 60 seconds from current time")
     return Tick(
+        symbol=symbol,
         source=source,
         price=price,
         quantity=quantity,
@@ -125,10 +130,17 @@ def compare_prices(
     stale_ms: int = 1000,
     now_ms: int | None = None,
     event_id: str = "",
+    symbol: Symbol = "BTC",
 ) -> Comparison:
     now_ms = now_ms if now_ms is not None else epoch_ms()
     a, b = latest.get("binance"), latest.get("coinbase")
+    identities = {tick.symbol for tick in latest.values()}
+    if len(identities) > 1:
+        raise ValueError("Cannot compare different assets")
+    if identities:
+        symbol = next(iter(identities))
     fields = {
+        "symbol": symbol,
         "time": iso_time(now_ms),
         "timestamp": now_ms,
         "price_binance": a.normalized_price_usd if a else None,
@@ -165,12 +177,13 @@ def make_alert(comparison: Comparison, threshold: float) -> Alert:
     if comparison.status != "fresh" or not comparison.threshold_exceeded:
         raise ValueError("Only fresh comparisons exceeding the threshold may trigger alerts")
     return Alert(
-        id=comparison.event_id or f"BTC:{comparison.timestamp}",
+        id=comparison.event_id or f"{comparison.symbol}:{comparison.timestamp}",
+        symbol=comparison.symbol,
         time=comparison.time,
         timestamp=comparison.timestamp,
         diff_pct=comparison.diff_pct,
         threshold=threshold,
         price_binance=comparison.price_binance,
         price_coinbase=comparison.price_coinbase,
-        message=f"Selisih BTC {comparison.diff_pct:+.3f}% melewati ambang {threshold:g}%",
+        message=f"Selisih {comparison.symbol} {comparison.diff_pct:+.3f}% melewati ambang {threshold:g}%",
     )

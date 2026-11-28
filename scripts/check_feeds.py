@@ -6,6 +6,7 @@ import json
 import websockets
 
 from crypto.config import get_settings
+from crypto.assets import ASSETS
 from crypto.domain import epoch_ms, normalize_event
 
 
@@ -15,14 +16,22 @@ async def check(source: str) -> dict:
     try:
         async with asyncio.timeout(20):
             async with websockets.connect(url, open_timeout=8, close_timeout=2) as socket:
-                if source == "coinbase":
-                    await socket.send(json.dumps({"type": "subscribe", "product_ids": ["BTC-USD"], "channels": ["matches", "heartbeat"]}))
+                if source == "binance":
+                    await socket.send(json.dumps({"method": "SUBSCRIBE", "params": [ASSETS[symbol].binance_symbol.lower() + "@trade" for symbol in settings.enabled_symbols], "id": 2}))
+                else:
+                    await socket.send(json.dumps({"type": "subscribe", "product_ids": [ASSETS[symbol].coinbase_product for symbol in settings.enabled_symbols], "channels": ["matches", "heartbeat"]}))
+                latencies = {}
                 async for message in socket:
                     event = json.loads(message)
+                    event = event.get("data", event)
                     if (source == "binance" and event.get("e") == "trade") or (source == "coinbase" and event.get("type") == "match"):
                         tick = normalize_event(source, event)
-                        return {"source": source, "connected": True, "normalized": True,
-                                "latency_ms": max(0, epoch_ms() - tick.source_timestamp)}
+                        if tick.symbol not in settings.enabled_symbols:
+                            continue
+                        latencies[tick.symbol] = max(0, epoch_ms() - tick.source_timestamp)
+                        if len(latencies) == len(settings.enabled_symbols):
+                            return {"source": source, "connected": True, "normalized": True,
+                                    "latency_ms_by_asset": latencies}
         return {"source": source, "connected": False, "error": "No trade received"}
     except Exception as exc:
         return {"source": source, "connected": False, "error": str(exc) or type(exc).__name__}
