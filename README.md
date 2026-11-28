@@ -48,6 +48,8 @@ Pada komputer ini, Docker berada di `D:\CrossTickRuntime\Docker`, virtual disk/i
 
 ## Instalasi pada komputer lain
 
+Untuk akses saat komputer pribadi mati, jalankan stack di VM Linux. Panduan Oracle Always Free mencakup pembuatan VM, Docker Compose, dan akses HTTPS dengan login. [Panduan hosting cloud](docs/cloud-deploy.md)
+
 Untuk aplikasi lengkap: Docker Desktop/Engine, Compose v2+, akses kedua feed, dan waktu sistem tersinkron. Skrip Windows mengasumsikan penyimpanan besar pada D. Instalasi runtime Windows berikut dijalankan dari PowerShell Administrator; tidak me-restart komputer atau menyetujui ketentuan Docker secara otomatis:
 
 ```powershell
