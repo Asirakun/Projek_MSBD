@@ -1,0 +1,18 @@
+"""Optional Streamlit shell for the exact same WebSocket-driven dashboard."""
+
+import os
+
+import streamlit as st
+
+st.set_page_config(page_title="CrossTick · Crypto Dashboard", page_icon="₿", layout="wide", initial_sidebar_state="collapsed")
+st.markdown("""<style>
+  .block-container {padding:0;max-width:100%;}
+  header[data-testid="stHeader"] {display:none;}
+  iframe {border:none;}
+  .stApp {background:#0c0e12;}
+</style>""", unsafe_allow_html=True)
+st.iframe(
+    os.environ.get("DASHBOARD_URL", "http://localhost:8000/?embed=1"),
+    height=1600,
+    alt="CrossTick — dashboard perbandingan harga Bitcoin",
+)

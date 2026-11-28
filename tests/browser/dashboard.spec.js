@@ -1,0 +1,51 @@
+const { test, expect } = require('@playwright/test');
+
+test('desktop: stream, history range, settings, alert and source recovery', async ({ page, request }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/');
+  await expect(page.getByText('MODE DEMO', { exact: true })).toBeVisible();
+  await expect(page.locator('#connectionStatus')).toHaveText('Terhubung');
+  await expect(page.locator('#binanceStatus')).toHaveText('Segar');
+  await expect(page.locator('#priceEmpty')).toBeHidden();
+  await page.getByRole('button', { name: '5m', exact: true }).click();
+  await expect(page.getByRole('button', { name: '5m', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#historyCaption')).toHaveText('5 menit terakhir · WIB');
+  await page.getByRole('button', { name: 'Atur ambang alert', exact: true }).click();
+  await page.getByLabel('Ambang selisih (%)', { exact: true }).fill('0.5');
+  await page.getByRole('button', { name: 'Simpan pengaturan', exact: true }).click();
+  await expect(page.locator('#settingsDialog')).not.toBeVisible();
+  await expect(page.locator('#thresholdLabel')).toHaveText('0,50%');
+  await page.getByRole('button', { name: 'Kontrol demo', exact: true }).click();
+  await page.getByRole('button', { name: 'Uji selisih +0,8%', exact: true }).click();
+  await expect(page.locator('.alert-item')).not.toHaveCount(0);
+  await page.getByRole('button', { name: 'Jeda Coinbase', exact: true }).click();
+  await expect(page.locator('#coinbaseStatus')).toHaveText('Basi');
+  await expect(page.locator('#spreadValue')).toHaveText('—');
+  await page.getByRole('button', { name: 'Lanjutkan Coinbase', exact: true }).click();
+  await expect(page.locator('#coinbaseStatus')).toHaveText('Segar');
+  const exportResponse = await request.get('/api/export?minutes=5');
+  expect(exportResponse.headers()['content-type']).toContain('text/csv');
+  expect(await exportResponse.text()).toContain('simulated');
+  await page.getByRole('button', { name: '1j', exact: true }).click();
+  await page.getByRole('button', { name: 'Kontrol demo', exact: true }).click();
+  await page.locator('#toast').waitFor({ state: 'hidden' });
+  await page.screenshot({ path: 'artifacts/dashboard-desktop.png', fullPage: true, animations: 'disabled' });
+  expect(errors).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+});
+
+test('mobile: responsive dashboard and accessible navigation', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await expect(page.locator('#binanceStatus')).toHaveText('Segar');
+  await expect(page.locator('#priceEmpty')).toBeHidden();
+  await page.getByRole('button', { name: 'Buka navigasi', exact: true }).click();
+  await expect(page.locator('#sidebar')).toHaveClass(/open/);
+  await page.getByRole('link', { name: 'Grafik historis', exact: true }).click();
+  await expect(page.locator('#sidebar')).not.toHaveClass(/open/);
+  await expect(page.locator('#breadcrumbTitle')).toHaveText('Grafik historis');
+  await expect(page.locator('#sidebar')).toHaveCSS('transform', 'matrix(1, 0, 0, 1, -230, 0)');
+  await page.screenshot({ path: 'artifacts/dashboard-mobile.png', fullPage: true, animations: 'disabled' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+});
