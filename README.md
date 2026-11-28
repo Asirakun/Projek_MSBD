@@ -8,6 +8,20 @@ Ikhtisar kini muat pada jendela browser normal tanpa F11. Menu membuka halaman *
 
 Migrasi SQLite lama membuat backup otomatis sebelum menambah simbol. Jika TimescaleDB sudah berisi data Fase 1, ikuti prosedur backup dan upgrade di [panduan operasi](docs/live-operations.md#upgrade-database-fase-1).
 
+[Cara menjalankan](#jalankan-aplikasi-live-di-windows) · [Fitur CrossTick](#yang-dapat-digunakan)
+
+## Tampilan aplikasi
+
+Klik gambar untuk membuka ukuran penuh.
+
+| Ikhtisar pasar | Grafik historis |
+| --- | --- |
+| [![Ikhtisar pasar dengan harga dan selisih Binance serta Coinbase](docs/screenshots/ikhtisar.png)](docs/screenshots/ikhtisar.png) | [![Grafik historis dengan pilihan rentang waktu dan tab selisih](docs/screenshots/historis.png)](docs/screenshots/historis.png) |
+| **Alert harga** | **Berita kripto** |
+| [![Halaman alert harga dan pengaturan ambang notifikasi](docs/screenshots/alert.png)](docs/screenshots/alert.png) | [![Berita CoinDesk RSS dengan pencarian dan filter sentimen](docs/screenshots/berita.png)](docs/screenshots/berita.png) |
+| **Transaksi simulasi** | **Status pipeline** |
+| [![Form beli dan jual serta portofolio dengan dana virtual](docs/screenshots/simulasi.png)](docs/screenshots/simulasi.png) | [![Status aliran data bursa, Kafka, Redis, TimescaleDB, dan MongoDB](docs/screenshots/pipeline.png)](docs/screenshots/pipeline.png) |
+
 ## Jalankan aplikasi live di Windows
 
 Jalur utama menggunakan **trade nyata Binance/Coinbase → Kafka → Redis + TimescaleDB → dashboard**. Aplikasi tidak mengganti sumber dengan data sintetis ketika bursa gagal tersambung. Docker Desktop harus aktif sebelum startup.
@@ -206,4 +220,4 @@ tests/browser/             Tes browser desktop dan mobile
 docs/                      Panduan operasi, berita dan transaksi
 ```
 
-Screenshot dan hasil pengujian disimpan secara lokal di `artifacts/`. Konfigurasi pribadi dan backup disimpan di `.env` dan `.data/backups/`.
+Screenshot hasil tes disimpan secara lokal di `artifacts/`. Konfigurasi pribadi dan backup disimpan di `.env` dan `.data/backups/`.
