@@ -4,8 +4,18 @@ function Invoke-CrossTickDocker {
     # Windows PowerShell 5 can turn ordinary native stderr progress into a terminating
     # NativeCommandError under Stop. Exit status, not stderr text, determines success.
     $ErrorActionPreference = 'Continue'
-    & $Executable @Arguments 2>&1 | ForEach-Object { Write-Host $_.ToString() }
-    return $LASTEXITCODE
+    $previousPath, $previousTemp, $previousTmp = $env:PATH, $env:TEMP, $env:TMP
+    $taskTemp = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\.data\temp'))
+    New-Item -ItemType Directory -Path $taskTemp -Force -ErrorAction Stop | Out-Null
+    try {
+        # A terminal opened before Docker installation can miss its credential helper.
+        $env:PATH = (Split-Path -Parent $Executable) + [IO.Path]::PathSeparator + $previousPath
+        $env:TEMP, $env:TMP = $taskTemp, $taskTemp
+        & $Executable @Arguments 2>&1 | ForEach-Object { Write-Host $_.ToString() }
+        return $LASTEXITCODE
+    } finally {
+        $env:PATH, $env:TEMP, $env:TMP = $previousPath, $previousTemp, $previousTmp
+    }
 }
 
 function Find-CrossTickDocker {

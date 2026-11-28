@@ -1,5 +1,7 @@
 import json
 import logging
+import re
+from urllib.parse import quote, quote_plus, urlsplit
 from datetime import UTC, datetime
 
 from prometheus_client import Counter, Gauge, Histogram
@@ -17,6 +19,14 @@ CONNECTION = Gauge("crypto_source_connected", "Producer WebSocket connection sta
 
 
 class JsonFormatter(logging.Formatter):
+    def __init__(self):
+        super().__init__()
+        from crypto.config import get_settings
+        settings = get_settings()
+        values = [settings.cryptopanic_auth_token.get_secret_value(), urlsplit(settings.mongo_uri).password or '',
+                  urlsplit(settings.timescale_dsn).password or '']
+        self.secrets = {encoded for value in values if value for encoded in (value,quote(value,safe=''),quote_plus(value))}
+
     def format(self, record: logging.LogRecord) -> str:
         result = {
             "time": datetime.now(UTC).isoformat(),
@@ -26,10 +36,14 @@ class JsonFormatter(logging.Formatter):
         }
         if record.exc_info:
             result["exception"] = self.formatException(record.exc_info)
-        return json.dumps(result, ensure_ascii=False)
+        output = json.dumps(result, ensure_ascii=False)
+        for secret in self.secrets:
+            output = output.replace(secret, '[REDACTED]')
+        return re.sub(r'(?i)(auth_token=)[^&\s"\\]+', r'\1[REDACTED]', output)
 
 
 def configure_logging(level: str = "INFO") -> None:
     handler = logging.StreamHandler()
     handler.setFormatter(JsonFormatter())
     logging.basicConfig(level=level, handlers=[handler], force=True)
+    logging.getLogger('httpx').setLevel(logging.WARNING)

@@ -15,6 +15,11 @@ from asyncpg import PostgresConnectionError
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
+from pymongo.errors import PyMongoError
+
+from backend.extensions import router as extensions_router
+from crypto.news import NewsStore
+from crypto.trading import TradingStore
 
 from crypto.config import Settings, get_settings
 from crypto.assets import Symbol, asset_payloads
@@ -52,12 +57,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             settings.timescale_dsn, settings.retention_days
         )
         tasks = []
+        app.state.news = None
+        app.state.trading = None
+        extensions = []
         try:
             await state.start()
             await history.start()
             service = MarketService(settings, state, history)
             app.state.market = service
             app.state.readiness = Readiness(service)
+            trading = TradingStore(settings)
+            extensions.append(trading)
+            try:
+                await trading.start()
+                app.state.trading = trading
+            except Exception as exc:
+                log.warning('Trading storage unavailable (%s)', type(exc).__name__)
+            if settings.app_mode == 'live':
+                news = NewsStore(settings)
+                extensions.append(news)
+                try:
+                    await news.start()
+                    app.state.news = news
+                except Exception as exc:
+                    log.warning('News storage unavailable (%s)', type(exc).__name__)
+                    # Keep the client so reads can recover after MongoDB returns.
+                    app.state.news = news
             if settings.app_mode == "demo":
                 service.demo = DemoEngine(service)
                 await service.demo.seed_history()
@@ -73,9 +98,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-            await asyncio.gather(history.close(), state.close(), return_exceptions=True)
+            await asyncio.gather(history.close(), state.close(), *(store.close() for store in extensions), return_exceptions=True)
 
     app = FastAPI(title="CrossTick API", version="2.0.0", lifespan=lifespan)
+    app.include_router(extensions_router)
 
     def require_symbol(symbol: Symbol = "BTC") -> Symbol:
         if symbol not in settings.enabled_symbols:
@@ -107,13 +133,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def connection_error(request: Request, exc: ConnectionError):
         return JSONResponse({"detail": "Layanan data sementara tidak tersedia"}, status_code=503)
 
-    for failure in (RedisError, PostgresConnectionError, TimeoutError):
+    for failure in (RedisError, PostgresConnectionError, PyMongoError, TimeoutError):
         app.add_exception_handler(failure, connection_error)
 
     @app.get("/", include_in_schema=False)
     @app.get("/history", include_in_schema=False)
     @app.get("/alerts", include_in_schema=False)
     @app.get("/pipeline", include_in_schema=False)
+    @app.get("/news", include_in_schema=False)
+    @app.get("/simulation", include_in_schema=False)
     async def dashboard():
         return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 

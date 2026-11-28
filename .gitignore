@@ -14,5 +14,7 @@ artifacts/*.png
 !artifacts/dashboard-history.png
 !artifacts/streamlit-phase2.png
 !artifacts/live-dashboard.png
+!artifacts/extension-news.png
+!artifacts/extension-simulation.png
 test-results/
 playwright-report/

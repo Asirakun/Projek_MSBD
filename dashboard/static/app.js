@@ -19,6 +19,8 @@
     history: { path: "/history", title: "Grafik historis", description: "Jelajahi tren harga, selisih, dan tick dalam satu halaman." },
     alerts: { path: "/alerts", title: "Alert harga", description: "Pantau alert dari koin yang dipilih dan atur ambangnya." },
     pipeline: { path: "/pipeline", title: "Status pipeline", description: "Periksa kesegaran sumber, layanan data, dan metrik pemrosesan." },
+    news: { path: "/news", title: "Berita kripto", description: "Berita CryptoPanic, sumber publikasi, dan sentimen terkait koin pilihan." },
+    simulation: { path: "/simulation", title: "Transaksi simulasi", description: "Latihan beli dan jual dengan dana virtual serta harga Binance." },
   };
   let reconnectTimer, toastTimer, historyController, historyVersion = 0, historyLoading = false;
   let pricePoints = [], spreadPoints = [], latestTicks = [], health = null, lastAlertIds = null;
@@ -213,6 +215,7 @@
     }
     $("pipelineSteps").querySelectorAll(".pipeline-step").forEach((step, i) => step.classList.toggle("warn", i === 0 ? !sourcesUp : i === 1 ? (!local && health?.services?.kafka !== "up") : i === 2 ? health?.services?.history !== "up" || health?.services?.latest_state !== "up" || (!local && !snapshot.simulated && !health?.pipeline?.assets?.[selectedSymbol]?.history) : i === 3 ? socket?.readyState !== WebSocket.OPEN : !sourcesUp));
     const rows = [["Koin dipantau", `${selectedSymbol} / USD`], ["State terbaru", health?.services?.latest_state === "up" ? "Tersedia" : "Belum tersedia"], ["Penyimpanan histori", health?.services?.history === "up" ? "Tersedia" : "Belum tersedia"], ["Pembaruan dashboard", socket?.readyState === WebSocket.OPEN ? "WebSocket aktif" : "Menyambungkan"]];
+    if (!local) rows.push(["Dokumen berita", health?.modules?.news?.mongodb === "up" ? (health.modules.news.state === "needs_configuration" ? "MongoDB aktif · perlu token" : "MongoDB aktif") : "Belum tersedia"], ["Transaksi simulasi", health?.modules?.simulation?.ready ? "Pipeline aktif" : "Memulihkan"]);
     $("serviceStatus").replaceChildren(...rows.map(([label, value]) => { const row = document.createElement("div"); row.append(text("span", label), text("strong", value)); return row; }));
   }
 
@@ -259,7 +262,7 @@
 
   async function loadHealth() {
     const symbol = selectedSymbol;
-    try { const next = await api("/health"); if (symbol !== selectedSymbol) return; health = next; renderPipeline(); }
+    try { const [next, modules] = await Promise.all([api("/health"), api("/health/modules").catch(() => null)]); if (symbol !== selectedSymbol) return; health = { ...next, modules }; renderPipeline(); }
     catch { health = { status: "degraded" }; renderPipeline(); }
   }
 
@@ -415,6 +418,7 @@
   function renderPage(focus = false) {
     document.body.dataset.page = pageName;
     document.body.dataset.chartTab = chartTab;
+    document.body.dataset.symbol = selectedSymbol;
     $("pageTitle").replaceChildren(document.createTextNode(pages[pageName].title), text("span", ".", "heading-dot"));
     $("pageDescription").textContent = pages[pageName].description;
     $("breadcrumbTitle").textContent = pages[pageName].title;
@@ -425,6 +429,7 @@
     $("sidebar").classList.remove("open"); $("mobileMenu").setAttribute("aria-expanded", "false");
     if (focus) $("mainContent").focus({ preventScroll: true });
     schedulePaint();
+    document.dispatchEvent(new CustomEvent("crosstick:navigation", { detail: { page: pageName, symbol: selectedSymbol } }));
   }
 
   function renderAsset() {
@@ -491,7 +496,7 @@
   new ResizeObserver(schedulePaint).observe($("priceChartContainer"));
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { connect(); loadHistory(); loadHealth(); } });
   setInterval(renderFreshness, 250);
-  setInterval(() => { if (!document.hidden) loadHistory(); }, 5000);
+  setInterval(() => { if (!document.hidden && !["news", "simulation"].includes(pageName)) loadHistory(); }, 5000);
   setInterval(() => { if (!document.hidden) loadHealth(); }, 10000);
   async function bootstrap() {
     try {

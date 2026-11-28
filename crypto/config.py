@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from crypto.assets import Symbol
@@ -30,6 +30,15 @@ class Settings(BaseSettings):
     exchange_ca_file: str | None = None
     exchange_dns_over_https: str | None = None
     log_level: str = "INFO"
+    mongo_uri: str = Field("mongodb://localhost:27017", repr=False)
+    mongo_database: str = Field("crosstick", pattern=r'^[A-Za-z][A-Za-z0-9_]{0,62}$')
+    cryptopanic_auth_token: SecretStr = SecretStr("")
+    cryptopanic_plan: Literal["developer", "growth", "enterprise"] = "developer"
+    news_poll_seconds: int = Field(300, ge=300, le=86400)
+    cryptopanic_monthly_limit: int = Field(900, ge=1, le=1000000)
+    news_retention_days: int = Field(30, ge=1, le=365)
+    trade_simulator_enabled: bool = True
+    trade_simulation_interval_seconds: int = Field(5, ge=1, le=3600)
 
     @field_validator("enabled_symbols")
     @classmethod

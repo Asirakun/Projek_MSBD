@@ -11,6 +11,7 @@ from crypto.observability import ERRORS, REJECTED
 TOPICS = (
     "prices.binance", "prices.coinbase", "prices.normalized",
     "comparisons.btc", "alerts.discrepancy", "prices.invalid",
+    "news.crypto", "trades.user", "events.invalid",
 )
 log = logging.getLogger("kafka")
 
@@ -37,8 +38,8 @@ async def initialize_topics(settings):
                 continue
             try:
                 await admin.create_topics([NewTopic(
-                    name, num_partitions=1, replication_factor=1,
-                    topic_configs={"retention.ms": "3600000"},
+                    name, num_partitions=3 if name == 'trades.user' else 1, replication_factor=1,
+                    topic_configs={"retention.ms": "-1" if name == 'trades.user' else "604800000" if name in ('news.crypto','events.invalid') else "3600000"},
                 )])
             except TopicAlreadyExistsError:
                 pass
@@ -71,7 +72,7 @@ async def consume(settings, group: str, topics: list[str], handler, producer=Non
                         log.warning("Invalid event at %s:%s: %s", record.topic, record.offset, exc)
                         if producer is None:
                             raise
-                        await producer.send_and_wait("prices.invalid", {
+                        await producer.send_and_wait("events.invalid" if record.topic in ('news.crypto','trades.user') else "prices.invalid", {
                             "topic": record.topic, "partition": record.partition,
                             "offset": record.offset, "error": str(exc),
                             "raw": record.value.decode(errors="replace")[:4096],

@@ -18,6 +18,10 @@ x-environment: &environment
   EXCHANGE_CA_FILE: ${EXCHANGE_CA_FILE:-}
   EXCHANGE_DNS_OVER_HTTPS: ${EXCHANGE_DNS_OVER_HTTPS:-}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  MONGO_URI: mongodb://${MONGO_USER:-crypto}:${MONGO_PASSWORD:-change_me_mongo}@mongodb:27017/${MONGO_DATABASE:-crosstick}?authSource=admin
+  MONGO_DATABASE: ${MONGO_DATABASE:-crosstick}
+  TRADE_SIMULATOR_ENABLED: ${TRADE_SIMULATOR_ENABLED:-true}
+  TRADE_SIMULATION_INTERVAL_SECONDS: ${TRADE_SIMULATION_INTERVAL_SECONDS:-5}
 
 x-app: &app
   build: .
@@ -103,14 +107,32 @@ services:
       retries: 20
     shm_size: 256mb
 
+  mongodb:
+    image: mongo:8.0
+    restart: unless-stopped
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.25"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:-crypto}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-change_me_mongo}
+      MONGO_INITDB_DATABASE: ${MONGO_DATABASE:-crosstick}
+    ports: ["127.0.0.1:27017:27017"]
+    volumes: ["mongo_data:/data/db", "mongo_config:/data/configdb"]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand({ping:1}).ok ? 0 : 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 25s
+
   setup:
     <<: *app
     restart: "no"
-    command: ["sh", "-c", "python -m crypto.worker init && python -m db.setup"]
+    command: ["sh", "-c", "python -m crypto.worker init && python -m db.setup && python -m db.mongo_setup"]
     depends_on:
       kafka: {condition: service_healthy}
       redis: {condition: service_healthy}
       timescaledb: {condition: service_healthy}
+      mongodb: {condition: service_healthy}
 
   binance:
     <<: *worker
@@ -127,6 +149,29 @@ services:
   historian:
     <<: *worker
     command: ["python", "-m", "consumers.historian"]
+
+  news-producer:
+    <<: *worker
+    command: ["python", "-m", "crypto.extension_worker", "news-producer"]
+    environment:
+      <<: *environment
+      CRYPTOPANIC_AUTH_TOKEN: ${CRYPTOPANIC_AUTH_TOKEN:-}
+      CRYPTOPANIC_PLAN: ${CRYPTOPANIC_PLAN:-developer}
+      CRYPTOPANIC_MONTHLY_LIMIT: ${CRYPTOPANIC_MONTHLY_LIMIT:-900}
+      NEWS_POLL_SECONDS: ${NEWS_POLL_SECONDS:-300}
+      NEWS_RETENTION_DAYS: ${NEWS_RETENTION_DAYS:-30}
+  news-consumer:
+    <<: *worker
+    command: ["python", "-m", "crypto.extension_worker", "news-consumer"]
+    environment:
+      <<: *environment
+      NEWS_RETENTION_DAYS: ${NEWS_RETENTION_DAYS:-30}
+  trade-simulator:
+    <<: *worker
+    command: ["python", "-m", "crypto.extension_worker", "trade-simulator"]
+  trade-consumer:
+    <<: *worker
+    command: ["python", "-m", "crypto.extension_worker", "trade-consumer"]
 
   api:
     <<: *app
@@ -154,3 +199,5 @@ volumes:
   kafka_data:
   redis_data:
   timescale_data:
+  mongo_data:
+  mongo_config:

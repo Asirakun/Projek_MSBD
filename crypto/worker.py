@@ -228,10 +228,10 @@ async def run(component: str):
             delay = min(delay * 2, 10)
 
 
-async def run_until_stopped(component):
+async def run_until_stopped(component, runner=run):
     """Docker SIGTERM cancels the worker so acknowledged offsets and clients close."""
     loop = asyncio.get_running_loop()
-    task = asyncio.create_task(run(component))
+    task = asyncio.create_task(runner(component))
     registered = []
     try:
         for sig in (signal.SIGTERM, signal.SIGINT):

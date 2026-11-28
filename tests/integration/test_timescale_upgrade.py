@@ -49,7 +49,7 @@ async def test_compressed_phase1_data_survives_upgrade_and_repeated_setup():
         await connection.execute("INSERT INTO price_ticks(time,symbol,source,price,quantity) VALUES(NOW(),'ETH','binance',3000,1)")
         await setup(isolated)
         assert await connection.fetchval("SELECT count(*) FROM price_ticks WHERE symbol='ETH'") == 1
-        assert await connection.fetchval("SELECT max(version) FROM schema_migrations") == 2
+        assert await connection.fetchval("SELECT max(version) FROM schema_migrations") == 3
         assert await connection.fetchval("SELECT count(*) FROM pg_constraint WHERE conname LIKE '%_asset_fk' AND convalidated") >= 3
     finally:
         if connection:

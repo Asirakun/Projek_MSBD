@@ -42,6 +42,9 @@ async def setup(settings=None, prepare_legacy=False):
             await connection.execute(f'ALTER TABLE "{table}" SET (timescaledb.compress=false)')
         migration = Path(__file__).with_name("migrations") / "002_multi_asset.sql"
         await connection.execute(migration.read_text(encoding="utf-8"))
+        await connection.execute(Path(__file__).with_name("migrations").joinpath("003_news_and_simulation.sql").read_text(encoding="utf-8"))
+        from crypto.trading import seed_users
+        await seed_users(connection)
         await connection.execute(Path(__file__).with_name("timescale_policies.sql").read_text(encoding="utf-8"))
         for table in ("price_ticks", "price_comparisons", "discrepancy_alerts"):
             await connection.execute("SELECT remove_retention_policy($1::regclass, if_exists => TRUE)", table)

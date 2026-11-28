@@ -1,6 +1,6 @@
 # Arsitektur dan keputusan implementasi
 
-> Dokumen ini menjelaskan baseline Fase 1. Perubahan multi-koin, routing, migrasi dan rollout Fase 2 dijelaskan di [PRD Fase 2](PRD_FASE_2_MULTI_COIN_REDESIGN.md).
+> Dokumen ini menjelaskan baseline Fase 1. Perubahan multi-koin, routing, migrasi dan rollout Fase 2 dijelaskan di [PRD Fase 2](PRD_FASE_2_MULTI_COIN_REDESIGN.md). Penambahan MongoDB, berita dan transaksi dijelaskan pada [arsitektur modul pelengkap](NEWS_DAN_TRANSAKSI.md) serta [hasil verifikasinya](testing-extensions.md).
 
 ## Acuan
 

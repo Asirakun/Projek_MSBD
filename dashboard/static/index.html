@@ -9,7 +9,9 @@
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/styles.css">
   <link rel="stylesheet" href="/static/layout-v2.css">
+  <link rel="stylesheet" href="/static/extensions.css">
   <script defer src="/static/app.js"></script>
+  <script defer src="/static/extensions.js"></script>
 </head>
 <body data-page="overview" data-chart-tab="prices">
   <svg class="icon-defs" aria-hidden="true"><defs>
@@ -38,6 +40,8 @@
       <a href="/" class="nav-item active" data-route="overview"><svg><use href="#i-grid"/></svg>Ikhtisar pasar</a>
       <a href="/history" class="nav-item" data-route="history"><svg><use href="#i-chart"/></svg>Grafik historis</a>
       <a href="/alerts" class="nav-item" data-route="alerts"><svg><use href="#i-bell"/></svg>Alert harga<span class="nav-count" id="navAlertCount">0</span></a>
+      <a href="/news" class="nav-item" data-route="news"><svg><use href="#i-code"/></svg>Berita kripto</a>
+      <a href="/simulation" class="nav-item" data-route="simulation"><svg><use href="#i-activity"/></svg>Transaksi simulasi</a>
       <a href="/pipeline" class="nav-item" data-route="pipeline"><svg><use href="#i-pipeline"/></svg>Status pipeline</a>
     </nav>
     <div class="nav-label market-label">ASET DIPANTAU<span id="assetCount">3</span></div>
@@ -82,6 +86,25 @@
       </div>
 
       <section class="panel activity-panel" id="activityPanel"><div class="panel-heading"><div><h2>Tick terbaru</h2><p>Aliran harga yang diterima dashboard</p></div><span class="activity-caption"><i class="live-dot"></i>STREAM</span></div><div class="table-scroll"><table><thead><tr><th>Waktu (WIB)</th><th>Bursa</th><th>Harga (USD)</th><th id="quantityHeader">Volume (BTC)</th><th>Usia saat diterima</th><th>Status</th></tr></thead><tbody id="ticksBody"><tr><td colspan="6" class="table-empty">Menunggu tick pertama…</td></tr></tbody></table></div></section>
+      <section class="panel extension-page" id="newsPage" aria-labelledby="newsPageTitle">
+        <div class="extension-heading"><div><h2 id="newsPageTitle">Berita terkait koin</h2><p id="newsConnection" role="status">Memeriksa sumber berita…</p></div><span class="module-badge">CryptoPanic</span></div>
+        <form id="newsFilter" class="news-filters"><label>Cari berita<input id="newsQuery" type="search" maxlength="200" placeholder="Judul atau kata kunci"></label><label>Sentimen<select id="newsSentiment"><option value="">Semua sentimen</option><option value="positive">Positif</option><option value="neutral">Netral</option><option value="negative">Negatif</option></select></label><button class="button secondary" type="submit">Terapkan</button></form>
+        <div class="module-notice" id="newsNotice" role="status">Memuat berita…</div><div id="newsList" class="news-list" aria-live="polite" aria-busy="true"></div>
+        <div class="extension-footer"><span>Label sentimen memakai analisis kata kunci sederhana.</span><div><button class="button secondary" id="newsPrevious">Sebelumnya</button><button class="button secondary" id="newsNext">Berikutnya</button></div></div>
+      </section>
+      <section class="extension-page simulation-page" id="simulationPage" aria-labelledby="simulationPageTitle">
+        <div class="simulation-banner"><div><strong id="simulationPageTitle">Dana virtual · harga pasar</strong><span>Saldo dan portofolio di halaman ini adalah simulasi.</span></div><button class="button secondary" id="simulationToggle" disabled>Memeriksa generator…</button></div>
+        <div class="simulation-grid"><section class="panel simulation-form-panel"><h2>Buat transaksi</h2><form id="simulationForm">
+          <label for="simulationUser">Pengguna simulasi</label><select id="simulationUser" required></select>
+          <label for="simulationSide">Jenis transaksi</label><select id="simulationSide"><option value="buy">Beli</option><option value="sell">Jual</option></select>
+          <label for="simulationQuantity" id="simulationQuantityLabel">Jumlah aset</label><input id="simulationQuantity" type="number" min="0.00000001" max="1000000" step="0.00000001" value="0.001" required>
+          <p class="simulation-hint">Harga Binance yang segar dipakai saat permintaan dikirim. Biaya simulasi: 0 USDT.</p>
+          <button class="button primary" type="submit" id="simulationSubmit">Kirim transaksi</button><p id="simulationOrderStatus" role="status"></p>
+        </form></section>
+        <div class="simulation-data"><div class="simulation-kpis"><div class="panel"><span>Saldo virtual</span><strong id="simulationBalance">—</strong><small>USDT</small></div><div class="panel"><span>Nilai portofolio</span><strong id="simulationEquity">—</strong><small>USDT termasuk saldo</small></div><div class="panel"><span>Trade koin ini</span><strong id="simulationTradeCount">—</strong><small>Semua pengguna</small></div><div class="panel"><span>Volume simulasi</span><strong id="simulationVolume">—</strong><small>USDT · koin ini</small></div></div>
+        <div class="simulation-tabs" role="tablist" aria-label="Data simulasi"><button type="button" role="tab" aria-selected="true" data-simulation-tab="portfolio">Portofolio</button><button type="button" role="tab" aria-selected="false" data-simulation-tab="trades">Riwayat transaksi</button><button type="button" role="tab" aria-selected="false" data-simulation-tab="leaders">Top trader</button></div>
+        <section class="panel simulation-table-panel"><div id="simulationTable" class="table-scroll" aria-live="polite"></div><p id="simulationDataStatus" role="status">Memuat portofolio…</p></section></div></div>
+      </section>
       <footer class="page-footer"><span><span class="footer-logo">crosstick.</span> Cross-source market analytics</span><span><span id="footerSymbol">BTC</span> · 2 bursa · USDT diasumsikan setara USD</span></footer>
     </main>
   </div>

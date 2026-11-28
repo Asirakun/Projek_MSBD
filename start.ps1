@@ -20,6 +20,12 @@ if (-not (Test-Path -LiteralPath '.env')) {
 }
 
 $previousPort = $env:API_PORT
+if (Test-Path -LiteralPath '.venv\Scripts\python.exe') {
+    & '.\.venv\Scripts\python.exe' -m scripts.prepare_extensions
+    if ($LASTEXITCODE -ne 0) { throw 'Persiapan konfigurasi modul gagal.' }
+} else {
+    throw 'Jalankan uv sync --frozen terlebih dahulu untuk menyiapkan konfigurasi modul tambahan.'
+}
 try {
     $env:API_PORT = "$Port"
     # Keep resolved configuration (including credentials) in memory only.
@@ -30,13 +36,18 @@ try {
         throw 'Startup live memerlukan APP_MODE=live dan DATA_SOURCE=exchange. Periksa .env dan environment terminal.'
     }
     Write-Host "Memulai pipeline data bursa di http://127.0.0.1:$Port ..."
-    $upExit = Invoke-CrossTickDocker -Executable $dockerExecutable -Arguments @('compose','up','--build','--detach','--wait','--wait-timeout','180')
+    $buildExit = Invoke-CrossTickDocker -Executable $dockerExecutable -Arguments @('compose','build','api')
+    if ($buildExit -ne 0) { throw 'Build image aplikasi gagal.' }
+    $upExit = Invoke-CrossTickDocker -Executable $dockerExecutable -Arguments @('compose','up','--no-build','--detach','--wait','--wait-timeout','180')
     if ($upExit -ne 0) {
         throw 'Pipeline belum siap. Periksa docker compose logs --tail 60 dan jalankan docker compose exec api python -m scripts.check_feeds. Data tidak diubah menjadi simulasi.'
     }
     $verifyExit = Invoke-CrossTickDocker -Executable $dockerExecutable -Arguments @('compose','exec','-T','api','python','-m','scripts.verify_pipeline','--base-url','http://127.0.0.1:8000')
     if ($verifyExit -ne 0) { throw 'Verifikasi alur data gagal. Periksa keluaran verifikasi sebelum menggunakan dashboard.' }
     Write-Host "Pipeline live terverifikasi: http://127.0.0.1:$Port"
+    $extensionExit = Invoke-CrossTickDocker -Executable $dockerExecutable -Arguments @('compose','exec','-T','api','python','-m','scripts.verify_extensions')
+    if ($extensionExit -ne 0) { throw 'Modul MongoDB/transaksi belum siap; lihat hasil verifikasi modul.' }
+    Write-Host 'Berita aktual memerlukan token CryptoPanic. Periksa news_live_verified pada hasil di atas.'
     Write-Host 'Hentikan dengan .\stop.ps1. Database tetap disimpan.'
 } finally {
     $env:API_PORT = $previousPort

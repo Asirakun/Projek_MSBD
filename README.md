@@ -4,7 +4,9 @@ Dashboard perbandingan harga **BTC, ETH, dan SOL** di **Binance (USDT)** dan **C
 
 Fase 1 mengikuti PRD 23 November 2026 untuk BTC. **Fase 2** menambahkan ETH/SOL dan memperbaiki desain serta navigasi sesuai [PRD Pengembangan dan Redesign Fase 2](docs/PRD_FASE_2_MULTI_COIN_REDESIGN.md). Kedua dokumen sumber awal tetap tersedia.
 
-Ikhtisar kini muat pada jendela browser normal tanpa F11. Menu membuka halaman **Ikhtisar**, **Historis**, **Alert**, dan **Pipeline** dalam tab browser yang sama. Harga, selisih, dan tick dikelompokkan menjadi tab pada halaman Historis. Pemilihan koin mempertahankan halaman aktif.
+**Pelengkap proposal awal** menambahkan MongoDB, integrasi berita CryptoPanic dan transaksi pengguna dengan dana virtual. Baca [panduan berita dan transaksi](docs/NEWS_DAN_TRANSAKSI.md) untuk aktivasi token, alur Kafka, skema ledger, backup, dan pengujian, serta [hasil verifikasi modul](docs/testing-extensions.md). Halaman `/news` dan `/simulation` berada pada navigasi yang sama. Berita aktual memerlukan token akun CryptoPanic; statusnya ditampilkan terpisah dari kesehatan pipeline harga.
+
+Ikhtisar kini muat pada jendela browser normal tanpa F11. Menu membuka halaman **Ikhtisar**, **Historis**, **Alert**, **Berita**, **Transaksi simulasi**, dan **Pipeline** dalam tab browser yang sama. Harga, selisih, dan tick dikelompokkan menjadi tab pada halaman Historis. Pemilihan koin mempertahankan halaman aktif.
 
 Migrasi SQLite lama membuat backup otomatis sebelum menambah simbol. Untuk TimescaleDB yang sudah berisi data, baca prosedur backup dan rollout pada PRD sebelum menjalankan setup/migrasi. Data BTC dan endpoint tanpa parameter `symbol` tetap dipertahankan.
 
@@ -40,7 +42,7 @@ Untuk aplikasi lengkap: Docker Desktop/Engine, Compose v2+, akses kedua feed, da
 .\scripts\install-runtime.ps1
 ```
 
-Buka Docker Desktop, tinjau ketentuannya, lalu jalankan `.\start.ps1`. Rincian operasi, backup, jaringan dan pemulihan tersedia pada [panduan live](docs/live-operations.md).
+Buka Docker Desktop dan tinjau ketentuannya. Pada clone baru, siapkan Python 3.12/uv dan jalankan `uv sync --frozen --python 3.12` terlebih dahulu; launcher memakai helper Python untuk menambahkan konfigurasi baru secara aman. Setelah itu jalankan `.\start.ps1`. Rincian operasi, backup, jaringan dan pemulihan tersedia pada [panduan live](docs/live-operations.md).
 
 Untuk pengembangan dan pengujian Python: Python 3.12 dan [uv](https://docs.astral.sh/uv/). Node hanya diperlukan untuk pengujian browser.
 
@@ -68,10 +70,13 @@ python -m venv .venv
 - Ambang alert yang dapat diubah dari dashboard; default 0,5%, cooldown 30 detik.
 - Panel alert, tabel tick terbaru, latensi P95 pemrosesan, dan throughput.
 - Ekspor CSV yang menandai apakah data merupakan simulasi.
-- Kontrol simulasi tersedia hanya ketika mode demo dipilih secara eksplisit untuk pengujian.
+- Kontrol gangguan harga sintetis tersedia pada mode demo; generator transaksi dengan dana virtual dapat dijeda pada stack live.
 - WebSocket dengan reconnect, REST API, health check, metrik Prometheus, dan log JSON.
 - Worker terpisah untuk producer, normalizer, comparator, dan historian.
 - Docker Compose untuk pipeline Kafka KRaft + Redis + TimescaleDB.
+- MongoDB untuk berita, metadata koin dan audit event; pencarian judul/ringkasan dan label sentimen sederhana.
+- Integrasi CryptoPanic API v2 dengan polling lima menit, deduplikasi, penanganan kuota dan token di sisi server.
+- Saldo virtual, beli/jual simulasi, portofolio, statistik volume dan top trader; settlement atomik PostgreSQL melalui Kafka dan transactional outbox.
 
 ## Pipeline lengkap dengan Docker
 

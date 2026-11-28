@@ -1,6 +1,6 @@
 # Laporan teknis implementasi capstone
 
-> Laporan baseline Fase 1. Untuk implementasi lanjutan, baca [PRD Fase 2](PRD_FASE_2_MULTI_COIN_REDESIGN.md) dan [verifikasi Fase 2](testing-phase2.md).
+> Laporan baseline Fase 1. Untuk implementasi lanjutan, baca [PRD Fase 2](PRD_FASE_2_MULTI_COIN_REDESIGN.md), [verifikasi Fase 2](testing-phase2.md), serta [implementasi berita dan transaksi](NEWS_DAN_TRANSAKSI.md) dengan [hasil pengujiannya](testing-extensions.md).
 
 **Judul:** Crypto Cross-Source Real-time Price Comparison Dashboard  
 **Nama aplikasi:** CrossTick  
