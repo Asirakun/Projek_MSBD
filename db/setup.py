@@ -8,6 +8,7 @@ from pathlib import Path
 import asyncpg
 
 from crypto.config import get_settings
+from db.history_rollups import install_history_rollups
 
 
 async def setup(settings=None, prepare_legacy=False):
@@ -52,6 +53,7 @@ async def setup(settings=None, prepare_legacy=False):
                 "SELECT add_retention_policy($1::regclass, $2::interval)",
                 table, timedelta(days=settings.retention_days),
             )
+        await install_history_rollups(connection)
     finally:
         await connection.close()
 

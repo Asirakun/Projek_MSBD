@@ -41,6 +41,34 @@ class MarketService:
                 ALERTS.inc()
             await self.state.publish("channel:prices", await self.snapshot(tick.symbol))
 
+    async def market_overview(self, minutes: int) -> dict:
+        symbols = self.settings.enabled_symbols
+        starts, latest = await asyncio.gather(
+            self.history.binance_window_starts(symbols, epoch_ms() - minutes * 60_000),
+            self.state.get_latest_binance(symbols),
+        )
+        now = epoch_ms()
+        assets = []
+        for symbol in symbols:
+            tick, start = latest.get(symbol), starts.get(symbol)
+            price = tick.normalized_price_usd if tick else None
+            change = None
+            if tick is None:
+                status = "waiting"
+            elif abs(now - tick.source_timestamp) >= self.settings.stale_threshold_ms:
+                status = "stale"
+            elif not start or start["timestamp"] >= tick.source_timestamp:
+                status = "waiting_history"
+            else:
+                status = "fresh"
+                change = (price - start["price"]) / start["price"] * 100
+            assets.append({
+                "symbol": symbol, "price": price, "change_pct": change, "status": status,
+                "start_timestamp": start["timestamp"] if start else None,
+                "source_timestamp": tick.source_timestamp if tick else None,
+            })
+        return {"minutes": minutes, "source": "binance", "simulated": self.settings.simulated, "assets": assets}
+
     async def snapshot(self, symbol: str = "BTC") -> dict:
         now = epoch_ms()
         latest = await self.state.get_latest(symbol)

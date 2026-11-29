@@ -63,7 +63,7 @@ def test_invalid_thresholds_are_rejected(client, threshold):
     assert client.put("/api/settings", json={"threshold": threshold}).status_code == 422
 
 
-@pytest.mark.parametrize("path", ["/api/comparison/history?minutes=0", "/api/prices/history?bucket_seconds=0", "/api/export?minutes=1441", "/api/export?bucket_seconds=0", "/api/export?bucket_seconds=301", "/api/alerts?limit=101"])
+@pytest.mark.parametrize("path", ["/api/comparison/history?minutes=0", "/api/prices/history?bucket_seconds=0", "/api/market/overview?minutes=1441", "/api/export?minutes=1441", "/api/export?bucket_seconds=0", "/api/export?bucket_seconds=301", "/api/alerts?limit=101"])
 def test_query_limits(client, path):
     assert client.get(path).status_code == 422
 
@@ -82,6 +82,14 @@ def test_history_export_and_observability(client):
     health = client.get("/health").json()
     assert health["services"] == {"latest_state": "up", "history": "up"}
     assert client.get("/api/prices/latest").headers["cache-control"] == "no-store"
+
+
+def test_market_overview_returns_all_enabled_assets(client):
+    response = client.get("/api/market/overview?minutes=180")
+    assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
+    overview = response.json()
+    assert overview["minutes"] == 180 and overview["source"] == "binance" and overview["simulated"] is True
+    assert [asset["symbol"] for asset in overview["assets"]] == ["BTC", "ETH", "SOL"]
 
 
 def test_foreign_origin_cannot_change_settings(client):

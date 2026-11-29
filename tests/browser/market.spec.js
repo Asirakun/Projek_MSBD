@@ -96,17 +96,31 @@ test('heatmap stays on overview; candles support zoom, drag, inspect and reset',
 
 test('mobile controls and empty or failed heatmap data stay usable', async ({page}) => {
   await page.setViewportSize({width:390,height:844});
-  await page.route('**/api/prices/history?symbol=ETH&**', route=>route.fulfill({json:{points:[]}}));
-  await page.route('**/api/prices/history?symbol=SOL&**', route=>route.fulfill({status:503,json:{detail:'offline'}}));
+  let heatmapCalls = 0;
+  await page.route('**/api/market/overview?minutes=*', route => {
+    heatmapCalls++;
+    if (new URL(route.request().url()).searchParams.get('minutes') === '30') {
+      return route.fulfill({status:503,json:{detail:'offline'}});
+    }
+    return route.fulfill({json:{simulated:true,assets:[
+      {symbol:'BTC',price:100,change_pct:2,status:'fresh'},
+      {symbol:'ETH',price:300,change_pct:null,status:'waiting_history'},
+      {symbol:'SOL',price:110,change_pct:null,status:'stale'},
+    ]}});
+  });
   await page.goto('/?symbol=BTC');
   await expect(page.locator('[data-heat-asset=ETH] .heatmap-state')).toHaveText('Menunggu histori');
-  await expect(page.locator('[data-heat-asset=SOL] .heatmap-price')).toHaveText('Tidak tersedia');
+  await expect(page.locator('[data-heat-asset=SOL] .heatmap-state')).toHaveText('Harga terakhir · data basi');
+  expect(heatmapCalls).toBe(1);
   await expect(page.locator('#priceReadout .ohlc-values')).toContainText('O $');
   await page.getByRole('button',{name:'Zoom in grafik harga',exact:true}).click();
   const chart=page.locator('#priceChart'), zoomed=await view(chart);
   expect(zoomed.end-zoomed.start).toBeLessThan(3600000);
   await page.getByRole('button',{name:'Geser grafik harga ke kiri',exact:true}).click();
   expect((await view(chart)).start).toBeLessThan(zoomed.start);
+  await page.getByLabel('Rentang waktu',{exact:true}).selectOption('30');
+  await expect(page.locator('[data-heat-asset=SOL] .heatmap-price')).toHaveText('Tidak tersedia');
+  await expect(chart).toHaveAttribute('data-minutes','30');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
   await page.evaluate(()=>window.scrollTo(0,0));
   await page.screenshot({path:'artifacts/market-mobile.png',fullPage:true});

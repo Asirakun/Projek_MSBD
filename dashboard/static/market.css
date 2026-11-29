@@ -3,8 +3,7 @@
 .market-heatmap{display:none;flex-shrink:0;border:1px solid var(--line);border-radius:8px;background:#10141b;overflow:hidden}
 body[data-page=overview] .market-heatmap{display:block}
 .heatmap-heading,.heatmap-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px}
-.heatmap-heading h2{font-size:14px;margin:0}.heatmap-heading p,.heatmap-footer{font-size:12px;color:var(--muted);margin:0}
-.heatmap-heading>div{display:flex;align-items:center;gap:12px}.heatmap-badge{font-size:12px;color:#c4cddb;background:#202833;padding:3px 9px;border-radius:4px;white-space:nowrap}
+.heatmap-heading h2{font-size:14px;margin:0}.heatmap-footer{font-size:12px;color:var(--muted);margin:0}
 .heatmap-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px;background:#0a0d12;padding:2px}
 .heatmap-tile{position:relative;min-width:0;min-height:124px;padding:14px 18px;border:2px solid transparent;background:#29313f;color:#f4f7fa;text-align:left;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;transition:background .3s}
 .heatmap-tile:hover{filter:brightness(1.15)}.heatmap-tile[aria-pressed=true]{border-color:#f2f6fc}.heatmap-tile:focus-visible{outline:3px solid #f3d179;outline-offset:-5px}
@@ -18,7 +17,7 @@ body[data-page=overview] #routeContent{flex:1 0 370px;min-height:370px;margin-bo
 .interactive-chart{cursor:crosshair;touch-action:none;outline-offset:-3px}.interactive-chart:active{cursor:grabbing}.interactive-chart:focus-visible{outline:2px solid #82a1ff}
 .chart-readout{padding:5px 16px 0;min-height:26px;color:#adb9cc;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:0}
 .chart-gesture-hint{font-size:12px;color:var(--muted);margin:0 16px 5px;flex-shrink:0}.chart-tooltip{width:max-content;max-width:calc(100% - 8px);font-size:12px;pointer-events:none;z-index:3;top:8px}.chart-tooltip strong{display:block}.chart-tooltip span{display:block}.chart-tooltip[hidden]{display:none}
-@media(max-width:1200px){.heatmap-change{position:static;font-size:20px;line-height:1.2;margin-top:4px}.heatmap-tile{min-height:132px;padding:12px}.heatmap-tile strong{font-size:24px}.heatmap-heading>div{gap:6px}.heatmap-heading p{display:none}}
+@media(max-width:1200px){.heatmap-change{position:static;font-size:20px;line-height:1.2;margin-top:4px}.heatmap-tile{min-height:132px;padding:12px}.heatmap-tile strong{font-size:24px}}
 @media(max-width:960px){body[data-page=overview] main{overflow:visible}body[data-page=overview] #routeContent{flex:none;height:auto;min-height:0}.chart-panel{height:460px}.spread-panel{height:380px}.heatmap-footer{flex-wrap:wrap}.heatmap-tile{padding:10px;min-height:145px}.heatmap-tile strong{font-size:22px}.heatmap-change{font-size:19px}.heatmap-price{font-size:12px}.heatmap-tile .heatmap-state{font-size:12px}.chart-tools{margin-left:10px;margin-right:10px}.chart-tools button{padding:3px 8px}.chart-legend{flex-wrap:wrap}.heatmap-heading{padding:9px 10px}.chart-gesture-hint{line-height:1.5}}
 
 /* Price comparison above the chart, with the heatmap in a compact right column. */
@@ -40,10 +39,8 @@ body[data-page=overview] .insights-stack{display:none}
 #pricePanel .chart-gesture-hint{margin:0;padding:5px 14px;border-top:1px solid #202935;font-size:12px}
 #pricePanel .chart-footer{background:#10151d;padding:5px 14px;font-size:12px}
 body[data-page=overview] .market-heatmap{display:flex;flex-direction:column;height:100%;min-width:0}
-body[data-page=overview] .heatmap-grid{grid-template-columns:1fr;grid-template-rows:repeat(3,minmax(0,1fr));flex:1;min-height:0}
+body[data-page=overview] .heatmap-grid{grid-template-columns:1fr;grid-auto-rows:minmax(0,1fr);flex:1;min-height:0}
 body[data-page=overview] .heatmap-heading{flex-wrap:wrap;padding:11px 12px;gap:6px}
-body[data-page=overview] .heatmap-heading p{display:none}
-body[data-page=overview] .heatmap-badge{padding:0;background:none;color:var(--muted)}
 body[data-page=overview] .heatmap-footer{flex-wrap:wrap;padding:9px 12px;gap:7px;line-height:1.6}
 body[data-page=overview] .heatmap-tile{min-height:0;padding:10px 14px}
 body[data-page=overview] .heatmap-tile strong{font-size:28px}
@@ -59,7 +56,7 @@ body[data-page=overview] .card-top{margin-bottom:5px}
   body[data-page=overview] .charts-stack{height:650px}
   body[data-page=overview] #pricePanel{height:100%}
   body[data-page=overview] .market-heatmap{height:auto;margin-top:14px}
-  body[data-page=overview] .heatmap-grid{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:auto;flex:none}
+  body[data-page=overview] .heatmap-grid{grid-auto-flow:column;grid-template-columns:none;grid-auto-columns:minmax(0,1fr);grid-auto-rows:auto;flex:none}
   #priceTools{gap:6px;padding:8px}
   #priceTools .chart-tools-group{gap:4px}
   #priceTools label{font-size:12px}
@@ -72,3 +69,5 @@ body[data-page=overview] .card-top{margin-bottom:5px}
   body[data-page=overview] .page-heading h1{font-size:21px}
   body[data-page=history] #pricePanel{min-height:600px}
 }
+
+@media(prefers-reduced-motion:reduce){.heatmap-tile{transition:none}}

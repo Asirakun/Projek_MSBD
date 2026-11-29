@@ -81,7 +81,7 @@ python -m venv .venv
 - Pilihan Bitcoin, Ethereum dan Solana; cache, histori, threshold dan cooldown terpisah per koin.
 - Kartu harga Binance dan Coinbase, usia tick, dan indikator segar/basi.
 - Selisih nominal dan persentase dengan pemeriksaan timestamp kedua sumber.
-- Pilihan rentang grafik 5, 15, 30 menit serta 1, 3, 6, 12, dan 24 jam pada Ikhtisar dan Historis; histori diperbarui setiap 5 detik. Agregasi otomatis mengikuti rentang, termasuk saat ekspor CSV.
+- Pilihan rentang grafik 5, 15, 30 menit serta 1, 3, 6, 12, dan 24 jam pada Ikhtisar dan Historis. Histori diperbarui tiap 5 detik untuk rentang sampai 1 jam dan tiap 15 detik untuk rentang lebih panjang. Agregasi otomatis mengikuti rentang, termasuk saat ekspor CSV.
 - Ambang alert yang dapat diubah dari dashboard; default 0,5%, cooldown 30 detik.
 - Panel alert, tabel tick terbaru, latensi P95 pemrosesan, dan throughput.
 - Ekspor CSV yang menandai apakah data merupakan simulasi.
@@ -175,6 +175,7 @@ Dokumentasi interaktif: **http://localhost:8000/docs**.
 | `GET /api/prices/latest` | Snapshot harga, perbandingan, alert, mode dan metrik |
 | `GET /api/prices/history?minutes=60&bucket_seconds=5` | Harga rata-rata per bucket dan bursa |
 | `GET /api/comparison/history?minutes=60&bucket_seconds=5` | Histori perbandingan yang segar |
+| `GET /api/market/overview?minutes=60` | Harga terbaru dan perubahan sejak tick Binance pertama dalam rentang untuk semua koin aktif |
 | `GET /api/alerts?limit=10` | Audit alert, dengan fallback cache saat histori bermasalah |
 | `GET /api/settings` | Konfigurasi alert dan kesegaran |
 | `PUT /api/settings` | JSON `{"threshold":0.5}` |

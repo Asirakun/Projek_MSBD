@@ -52,6 +52,14 @@ class MemoryState:
             if epoch_ms() - tick.source_timestamp < 60_000
         }
 
+    async def get_latest_binance(self, symbols: tuple[str, ...]) -> dict[str, Tick]:
+        ticks = {}
+        for symbol in symbols:
+            tick = (await self.get_latest(symbol)).get("binance")
+            if tick is not None:
+                ticks[symbol] = tick
+        return ticks
+
     async def get_threshold(self, symbol: str = "BTC") -> float:
         return self.thresholds.get(symbol, self.threshold)
 
@@ -156,6 +164,10 @@ class RedisState:
     async def get_latest(self, symbol: str = "BTC") -> dict[str, Tick]:
         values = await self.redis.mget(f"price:binance:{symbol}:event", f"price:coinbase:{symbol}:event")
         return {t.source: t for value in values if value for t in [Tick.model_validate_json(value)]}
+
+    async def get_latest_binance(self, symbols: tuple[str, ...]) -> dict[str, Tick]:
+        values = await self.redis.mget([f"price:binance:{symbol}:event" for symbol in symbols])
+        return {symbol: Tick.model_validate_json(value) for symbol, value in zip(symbols, values) if value}
 
     async def get_threshold(self, symbol: str = "BTC") -> float:
         value = await self.redis.get("settings:threshold" if symbol == "BTC" else f"settings:threshold:{symbol}")

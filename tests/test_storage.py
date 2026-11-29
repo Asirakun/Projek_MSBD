@@ -1,9 +1,34 @@
 import asyncio
 
+from crypto.config import Settings
 from crypto.domain import compare_prices, epoch_ms, make_alert
 from crypto.history import SqliteHistory
+from crypto.service import MarketService
 from crypto.state import MemoryState
 from tests.test_domain import tick
+
+
+async def test_market_overview_uses_first_binance_tick_and_rejects_stale_quotes(monkeypatch):
+    now = epoch_ms()
+    monkeypatch.setattr("crypto.service.epoch_ms", lambda: now)
+    settings = Settings(_env_file=None, enabled_symbols=("BTC", "ETH", "SOL"))
+    state = MemoryState(0.5)
+    history = SqliteHistory(":memory:")
+    await history.start()
+    try:
+        market = MarketService(settings, state, history)
+        await history.write_tick(tick("binance", 90, now - 61_000))
+        await history.write_tick(tick("coinbase", 50, now - 59_000))
+        await history.write_tick(tick("binance", 100, now - 45_000))
+        await history.write_tick(tick("binance", 105, now - 10_000))
+        await state.put_tick(tick("binance", 110, now))
+        await state.put_tick(tick("binance", 301, now - 2_000).model_copy(update={"symbol": "ETH"}))
+        btc, eth, sol = (await market.market_overview(1))["assets"]
+        assert (btc["status"], btc["change_pct"], btc["start_timestamp"]) == ("fresh", 10, now - 45_000)
+        assert (eth["status"], eth["price"], eth["change_pct"]) == ("stale", 301, None)
+        assert (sol["status"], sol["price"], sol["change_pct"]) == ("waiting", None, None)
+    finally:
+        await history.close()
 
 
 async def test_sqlite_idempotency_aggregation_and_restart(tmp_path):

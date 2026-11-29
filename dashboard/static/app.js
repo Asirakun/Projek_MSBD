@@ -5,13 +5,10 @@
   const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2 });
   const number = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 1 });
   const clock = new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
-  const chartClock = new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit", hour12: false });
-  const datedChartClock = new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
-  const chartDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit" });
   const timeRanges = new Map([[5, 5], [15, 5], [30, 5], [60, 5], [180, 15], [360, 30], [720, 60], [1440, 120]]);
   const rangeLabel = value => value < 60 ? `${value} menit` : `${value / 60} jam`;
   const bucketSeconds = () => timeRanges.get(minutes);
-  const colors = { binance: "#b5ef65", coinbase: "#82a1ff", grid: "#242b35", label: "#99a5b8", threshold: "#b99b5f" };
+  const colors = { binance: "#b5ef65", coinbase: "#82a1ff" };
   let snapshot = null, lastReceivedAt = 0, minutes = 60, socket = null, retry = 500;
   let selectedSymbol = "BTC", availableAssets = [], pageName = "overview", chartTab = "prices";
   const pages = {
@@ -22,13 +19,13 @@
     news: { path: "/news", title: "Berita kripto", description: "Berita terbaru dan sentimen untuk koin pilihan." },
     simulation: { path: "/simulation", title: "Transaksi simulasi", description: "Latihan beli dan jual dengan dana virtual serta harga Binance." },
   };
-  let reconnectTimer, toastTimer, historyController, historyVersion = 0, historyLoading = false;
+  let reconnectTimer, toastTimer, historyController, historyRequestedAt = 0;
   let pricePoints = [], spreadPoints = [], latestTicks = [], health = null, lastAlertIds = null;
   const lastTick = { binance: 0, coinbase: 0 };
   const emptyAlertTemplate = $("alertsList").firstElementChild.cloneNode(true);
-  let chartPointer = null, paintQueued = false;
+  let paintQueued = false;
   const interactiveCharts = { priceChart: new window.CrossTickChart("priceChart"), spreadChart: new window.CrossTickChart("spreadChart", true) };
-  let heatmapController = null;
+  let heatmapController = null, heatmapPeriod = null;
 
   const fmtMoney = (value) => Number.isFinite(value) ? money.format(value) : "—";
   const fmtPct = (value, digits = 2) => Number.isFinite(value) ? `${value > 0 ? "+" : ""}${value.toFixed(digits).replace(".", ",")}%` : "—%";
@@ -40,7 +37,9 @@
 
   async function api(path, options = {}) {
     const url = new URL(path, location.origin);
-    if (url.pathname !== "/api/assets" && !url.searchParams.has("symbol")) url.searchParams.set("symbol", selectedSymbol);
+    if (!["/api/assets", "/api/market/overview"].includes(url.pathname) && !url.searchParams.has("symbol")) {
+      url.searchParams.set("symbol", selectedSymbol);
+    }
     const response = await fetch(url, { ...options, headers: { ...(options.body ? { "Content-Type": "application/json" } : {}), ...options.headers }, cache: "no-store" });
     if (!response.ok) {
       let detail = `Layanan tidak tersedia (${response.status})`;
@@ -223,79 +222,118 @@
 
   async function loadMarketOverview() {
     if (!availableAssets.length) return;
+    if (pageName !== "overview") {
+      heatmapController?.abort();
+      return;
+    }
+    if (heatmapController && heatmapPeriod === minutes && !heatmapController.signal.aborted) return;
     heatmapController?.abort();
     const controller = heatmapController = new AbortController(), period = minutes;
-    $("heatmapCaption").textContent = `Perubahan ${rangeLabel(period)} · Binance · kotak setara · memuat…`;
-    await Promise.allSettled(availableAssets.map(async asset => {
-      const tile = document.querySelector(`[data-heat-asset="${asset.symbol}"]`);
-      try {
-        const [history, latest] = await Promise.all([
-          api(`/api/prices/history?symbol=${asset.symbol}&minutes=${period}&bucket_seconds=${timeRanges.get(period)}`, { signal: controller.signal }),
-          api(`/api/prices/latest?symbol=${asset.symbol}`, { signal: controller.signal }),
-        ]);
-        if (controller.signal.aborted) return;
-        const ticks = history.points.filter(p => p.source === "binance").sort((a,b) => a.timestamp-b.timestamp);
-        const first = ticks[0]?.open ?? ticks[0]?.price, last = latest.prices.binance;
-        const fresh = last.source_timestamp && latest.server_timestamp-last.source_timestamp < latest.stale_threshold_ms;
-        const change = first && fresh && ticks.length > 1 ? (last.price-first)/first*100 : null;
-        tile.querySelector(".heatmap-change").textContent = fmtPct(change);
-        tile.querySelector(".heatmap-price").textContent = fmtMoney(last.price);
-        tile.querySelector(".heatmap-state").textContent = !fresh ? "Data basi / menunggu" : change === null ? "Menunggu histori" : `${latest.simulated ? "Simulasi" : "Binance / USDT"} · ${rangeLabel(period)}`;
-        tile.style.backgroundColor = !Number.isFinite(change) || Math.abs(change)<.005 ? "#29313f" : `hsl(${change>0 ? 161 : 346} 58% ${Math.min(42,22+Math.abs(change)*18)}%)`;
-        tile.dataset.change = Number.isFinite(change) ? String(change) : "";
-      } catch (error) {
-        if (error.name === "AbortError") return;
-        tile.querySelector(".heatmap-change").textContent = "—%";
-        tile.querySelector(".heatmap-price").textContent = "Tidak tersedia";
-        tile.querySelector(".heatmap-state").textContent = "Mencoba kembali otomatis";
-        tile.style.backgroundColor = "#29313f"; tile.dataset.change = "";
+    const grid = $("marketHeatmap");
+    const caption = `Perubahan ${rangeLabel(period)} · Binance`;
+    grid.setAttribute("aria-busy", "true");
+    if (heatmapPeriod !== period) {
+      heatmapPeriod = period;
+      $("heatmapCaption").textContent = `${caption} · memuat…`;
+      for (const tile of grid.children) renderHeatmapTile(tile, null, "Memuat…", "Menunggu data");
+    }
+    try {
+      const market = await api(`/api/market/overview?minutes=${period}`, { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      const assets = new Map(market.assets.map(asset => [asset.symbol, asset]));
+      const labels = {
+        waiting: "Menunggu harga",
+        stale: "Harga terakhir · data basi",
+        waiting_history: "Menunggu histori",
+        fresh: market.simulated ? "Simulasi" : "Binance / USDT",
+      };
+      for (const tile of grid.children) {
+        const asset = assets.get(tile.dataset.heatAsset);
+        renderHeatmapTile(tile, asset?.change_pct, fmtMoney(asset?.price), labels[asset?.status] || labels.waiting);
       }
-    }));
-    if (!controller.signal.aborted) $("heatmapCaption").textContent = `Perubahan ${rangeLabel(period)} · Binance · kotak setara · pembaruan 15 dtk`;
+      $("heatmapCaption").textContent = `${caption} · pembaruan 15 dtk`;
+    } catch {
+      if (controller.signal.aborted) return;
+      for (const tile of grid.children) renderHeatmapTile(tile, null, "Tidak tersedia", "Mencoba kembali otomatis");
+      $("heatmapCaption").textContent = `${caption} · data sementara tidak tersedia`;
+    } finally {
+      if (heatmapController === controller) {
+        heatmapController = null;
+        grid.setAttribute("aria-busy", "false");
+      }
+    }
+  }
+
+  function renderHeatmapTile(tile, change, price, state) {
+    tile.querySelector(".heatmap-change").textContent = fmtPct(change);
+    tile.querySelector(".heatmap-price").textContent = price;
+    tile.querySelector(".heatmap-state").textContent = state;
+    tile.style.backgroundColor = !Number.isFinite(change) || Math.abs(change) < .005
+      ? "#29313f"
+      : `hsl(${change > 0 ? 161 : 346} 58% ${Math.min(42, 22 + Math.abs(change) * 18)}%)`;
+  }
+
+  function visibleHistory() {
+    if (pageName === "overview") return "prices";
+    if (pageName === "history" && chartTab !== "ticks") return chartTab;
+    return null;
   }
 
   async function loadHistory({ reportError = false } = {}) {
-    if (historyLoading) historyController?.abort();
-    historyController = new AbortController();
-    const controller = historyController, version = ++historyVersion;
-    historyLoading = true;
-    $("history").setAttribute("aria-busy", "true");
+    if (!availableAssets.length) return;
+    historyController?.abort();
+    const view = visibleHistory();
+    if (!view) return;
+    const controller = historyController = new AbortController();
+    historyRequestedAt = Date.now();
+    const spread = view === "spread";
+    const chart = $(spread ? "spreadChart" : "priceChart");
+    const empty = $(spread ? "spreadEmpty" : "priceEmpty");
+    const panel = $(spread ? "spreadPanel" : "pricePanel");
+    if (chart.dataset.symbol !== selectedSymbol || chart.dataset.minutes !== String(minutes)) {
+      if (spread) spreadPoints = [];
+      else pricePoints = [];
+      empty.hidden = false;
+      empty.textContent = "Memuat riwayat…";
+      schedulePaint();
+    }
+    panel.setAttribute("aria-busy", "true");
     try {
       const bucket = bucketSeconds();
-      const [prices, comparisons] = await Promise.all([
-        api(`/api/prices/history?minutes=${minutes}&bucket_seconds=${bucket}`, { signal: controller.signal }),
-        api(`/api/comparison/history?minutes=${minutes}&bucket_seconds=${bucket}`, { signal: controller.signal }),
-      ]);
-      if (version !== historyVersion) return;
-      const buckets = new Map();
-      for (const point of prices.points) {
-        if (!buckets.has(point.timestamp)) buckets.set(point.timestamp, { timestamp: point.timestamp });
-        buckets.get(point.timestamp)[point.source] = point.price;
-        if ([point.open, point.high, point.low, point.close].every(Number.isFinite)) {
-          buckets.get(point.timestamp)[point.source + "Candle"] = point;
+      const history = await api(`/api/${spread ? "comparison" : "prices"}/history?minutes=${minutes}&bucket_seconds=${bucket}`, { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      if (spread) {
+        spreadPoints = history.points;
+        const peak = spreadPoints.reduce((max, point) => Math.max(max, point.max_abs_diff_pct || 0), 0);
+        $("spreadSummary").textContent = spreadPoints.length ? `Maks. absolut ${peak.toFixed(3).replace(".", ",")}%` : "Hanya membandingkan data segar";
+      } else {
+        const buckets = new Map();
+        for (const point of history.points) {
+          if (!buckets.has(point.timestamp)) buckets.set(point.timestamp, { timestamp: point.timestamp });
+          const entry = buckets.get(point.timestamp);
+          entry[point.source] = point.price;
+          if ([point.open, point.high, point.low, point.close].every(Number.isFinite)) entry[point.source + "Candle"] = point;
         }
+        pricePoints = [...buckets.values()].sort((a, b) => a.timestamp - b.timestamp);
+        $("chartInterval").textContent = `Agregasi ${bucket < 60 ? `${bucket} detik` : `${bucket / 60} menit`}`;
       }
-      pricePoints = [...buckets.values()].sort((a, b) => a.timestamp - b.timestamp);
-      spreadPoints = comparisons.points;
-      for (const id of ["priceChart", "spreadChart"]) { $(id).dataset.symbol = selectedSymbol; $(id).dataset.minutes = String(minutes); $(id).dataset.bucketSeconds = String(bucket); }
+      chart.dataset.symbol = selectedSymbol;
+      chart.dataset.minutes = String(minutes);
+      chart.dataset.bucketSeconds = String(bucket);
       $("historyCaption").textContent = `${rangeLabel(minutes)} terakhir · WIB`;
-      $("chartInterval").textContent = `Agregasi ${bucket < 60 ? `${bucket} detik` : `${bucket / 60} menit`}`;
-      $("priceEmpty").hidden = pricePoints.length > 0;
-      $("spreadEmpty").hidden = spreadPoints.length > 0;
-      $("priceEmpty").textContent = "Belum ada riwayat. Grafik akan terisi saat tick masuk.";
-      $("spreadEmpty").textContent = "Menunggu pasangan harga yang segar.";
-      const peak = spreadPoints.reduce((max, point) => Math.max(max, point.max_abs_diff_pct || 0), 0);
-      $("spreadSummary").textContent = spreadPoints.length ? `Maks. absolut ${peak.toFixed(3).replace(".", ",")}%` : "Hanya membandingkan data segar";
+      empty.hidden = history.points.length > 0;
+      empty.textContent = spread ? "Menunggu pasangan harga yang segar." : "Belum ada riwayat. Grafik akan terisi saat tick masuk.";
       schedulePaint();
     } catch (error) {
-      if (error.name === "AbortError") return;
-      $("priceEmpty").hidden = pricePoints.length > 0;
-      $("spreadEmpty").hidden = spreadPoints.length > 0;
-      $("priceEmpty").textContent = "Riwayat belum tersedia. Mencoba kembali otomatis.";
-      $("spreadEmpty").textContent = "Riwayat belum tersedia. Mencoba kembali otomatis.";
-      $("historyCaption").textContent = "Histori terputus · mencoba kembali";
+      if (controller.signal.aborted) return;
+      empty.hidden = (spread ? spreadPoints : pricePoints).length > 0;
+      empty.textContent = "Riwayat belum tersedia. Mencoba kembali otomatis.";
+      $(spread ? "spreadSummary" : "historyCaption").textContent = "Histori terputus · mencoba kembali";
       if (reportError) toast("Gagal memuat riwayat: " + error.message, true);
-    } finally { if (version === historyVersion) { historyLoading = false; $("history").setAttribute("aria-busy", "false"); } }
+    } finally {
+      if (historyController === controller || visibleHistory() !== view) panel.setAttribute("aria-busy", "false");
+      if (historyController === controller) historyController = null;
+    }
   }
 
   async function loadHealth() {
@@ -316,10 +354,16 @@
   function schedulePaint() {
     if (paintQueued) return;
     paintQueued = true;
-    requestAnimationFrame(() => { paintQueued = false; drawChart("priceChart", pricePoints, false); drawChart("spreadChart", spreadPoints, true); drawSpark("binance"); drawSpark("coinbase"); });
+    requestAnimationFrame(() => {
+      paintQueued = false;
+      const view = visibleHistory();
+      if (view === "prices") drawChart("priceChart", pricePoints);
+      if (view === "spread") drawChart("spreadChart", spreadPoints);
+      if (pageName === "overview") { drawSpark("binance"); drawSpark("coinbase"); }
+    });
   }
 
-  function drawChart(id, points, isSpread) {
+  function drawChart(id, points) {
     interactiveCharts[id].render({
       points, symbol: selectedSymbol, minutes, bucket: bucketSeconds(),
       now: snapshot?.server_timestamp || Date.now(), threshold: snapshot?.threshold || .5,
@@ -340,7 +384,6 @@
     minutes = Number(event.target.value);
     $("historyCaption").textContent = `${rangeLabel(minutes)} terakhir · WIB`;
     updateURL();
-    chartPointer = null; $("priceTooltip").hidden = true; $("spreadTooltip").hidden = true;
     loadHistory({ reportError: true });
     loadMarketOverview();
   });
@@ -429,7 +472,7 @@
     selectedSymbol = symbol;
     document.body.dataset.loading = "true";
     const previousSocket = socket; socket = null; previousSocket?.close(); clearTimeout(reconnectTimer);
-    historyController?.abort(); historyVersion++; snapshot = null; health = null; pricePoints = []; spreadPoints = []; latestTicks = []; lastTick.binance = 0; lastTick.coinbase = 0; lastAlertIds = null;
+    historyController?.abort(); snapshot = null; health = null; pricePoints = []; spreadPoints = []; latestTicks = []; lastTick.binance = 0; lastTick.coinbase = 0; lastAlertIds = null;
     renderAlerts([]); $("alertCount").textContent = "0"; $("navAlertCount").textContent = "0";
     $("alertsList").querySelector("strong").textContent = "Memuat alert…";
     $("alertsList").querySelector("p").textContent = `Menunggu snapshot ${symbol}`;
@@ -437,7 +480,8 @@
     for (const source of ["binance", "coinbase"]) { $(source + "Price").textContent = "—"; $(source + "Status").textContent = "Memuat"; $(source + "Age").textContent = "Menunggu data"; $(source + "Change").textContent = "—"; $("legend" + (source === "binance" ? "Binance" : "Coinbase")).textContent = "—"; }
     $("spreadValue").textContent = "—"; $("spreadPercent").textContent = "—%"; $("spreadDescription").textContent = "Menunggu kedua sumber harga"; $("comparisonStatus").textContent = "Memuat"; $("thresholdFill").style.width = "0%";
     $("priceEmpty").hidden = false; $("spreadEmpty").hidden = false; $("priceEmpty").textContent = "Memuat riwayat harga…"; $("spreadEmpty").textContent = "Memuat perbandingan…";
-    $("priceTooltip").hidden = true; $("spreadTooltip").hidden = true; chartPointer = null;
+    interactiveCharts.priceChart.clearPointer();
+    interactiveCharts.spreadChart.clearPointer();
     renderAsset(); renderPage(); if (writeURL) updateURL();
     try { localStorage.setItem("crosstick.selectedSymbol", symbol); } catch { /* Preferences are optional. */ }
     setConnection(false); connect(); loadHistory(); loadHealth(); schedulePaint();
@@ -460,9 +504,18 @@
   document.querySelectorAll(".nav-item[data-route]").forEach(link => link.addEventListener("click", event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
     event.preventDefault(); pageName = link.dataset.route; updateURL(); renderPage(true);
+    loadHistory();
+    loadMarketOverview();
   }));
-  document.querySelector(".brand").addEventListener("click", event => { if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return; event.preventDefault(); pageName = "overview"; updateURL(); renderPage(true); });
-  document.querySelectorAll("[role=tab][data-chart-tab]").forEach(tab => tab.addEventListener("click", () => { chartTab = tab.dataset.chartTab; updateURL(); renderPage(); }));
+  document.querySelector(".brand").addEventListener("click", event => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    event.preventDefault(); pageName = "overview"; updateURL(); renderPage(true);
+    loadHistory();
+    loadMarketOverview();
+  });
+  document.querySelectorAll("[role=tab][data-chart-tab]").forEach(tab => tab.addEventListener("click", () => {
+    chartTab = tab.dataset.chartTab; updateURL(); renderPage(); loadHistory();
+  }));
   $("viewToolbar").addEventListener("keydown", event => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) || !event.target.matches("[role=tab]")) return;
     event.preventDefault(); const tabs = [...document.querySelectorAll("[role=tab][data-chart-tab]")]; const index = tabs.indexOf(event.target);
@@ -472,11 +525,18 @@
   $("assetSelect").addEventListener("change", event => switchAsset(event.target.value));
   window.addEventListener("popstate", readURL);
   document.addEventListener("keydown", event => { if (event.key === "Escape") { $("sidebar").classList.remove("open"); $("mobileMenu").setAttribute("aria-expanded", "false"); } });
-  new ResizeObserver(schedulePaint).observe($("priceChartContainer"));
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) { connect(); loadHistory(); loadHealth(); } });
+  const chartResize = new ResizeObserver(schedulePaint);
+  chartResize.observe($("priceChartContainer"));
+  chartResize.observe($("spreadChart"));
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) { connect(); loadHistory(); loadHealth(); loadMarketOverview(); }
+  });
   setInterval(renderFreshness, 250);
   setInterval(() => { if (!document.hidden && pageName === "overview") loadMarketOverview(); }, 15000);
-  setInterval(() => { if (!document.hidden && !["news", "simulation"].includes(pageName)) loadHistory(); }, 5000);
+  setInterval(() => {
+    const interval = minutes >= 180 ? 15000 : 5000;
+    if (!document.hidden && visibleHistory() && !historyController && Date.now() - historyRequestedAt >= interval) loadHistory();
+  }, 1000);
   setInterval(() => { if (!document.hidden) loadHealth(); }, 10000);
   async function bootstrap() {
     try {

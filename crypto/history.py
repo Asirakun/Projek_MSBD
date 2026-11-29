@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import aiosqlite
@@ -146,6 +146,19 @@ class SqliteHistory:
         """, (bucket_ms, bucket_ms, bucket_ms, bucket_ms, epoch_ms() - minutes * 60_000, symbol))
         return [dict(row) for row in await cursor.fetchall()]
 
+    async def binance_window_starts(self, symbols: tuple[str, ...], cutoff_ms: int) -> dict[str, dict]:
+        points = {}
+        for symbol in symbols:
+            async with self.db.execute("""
+                SELECT timestamp, price FROM price_ticks
+                WHERE symbol = ? AND source = 'binance' AND timestamp >= ?
+                ORDER BY timestamp LIMIT 1
+            """, (symbol, cutoff_ms)) as cursor:
+                row = await cursor.fetchone()
+            if row is not None:
+                points[symbol] = dict(row)
+        return points
+
     async def alerts(self, limit: int = 10, symbol: str = "BTC") -> list[dict]:
         cursor = await self.db.execute(
             "SELECT payload FROM discrepancy_alerts WHERE symbol=? ORDER BY timestamp DESC LIMIT ?", (symbol,limit),
@@ -176,13 +189,59 @@ def _datetime(timestamp: int) -> datetime:
     return datetime.fromtimestamp(timestamp / 1000, UTC)
 
 
+# The cutoff can fall inside a stored bucket. Read its remaining raw rows
+# separately so windowed averages and candle opens keep the original semantics.
+_COMPARISON_ROLLUPS = """
+    WITH parts AS (
+        SELECT bucket AS time, sum_a, sum_b, sum_diff, sum_pct, max_abs_diff_pct, samples
+        FROM price_comparisons_5s WHERE symbol = $3 AND bucket >= $4
+        UNION ALL
+        SELECT time, price_a, price_b, diff, diff_pct, ABS(diff_pct), 1::bigint
+        FROM price_comparisons
+        WHERE symbol = $3 AND status = 'fresh' AND time >= $2 AND time < $4
+    )
+    SELECT (EXTRACT(EPOCH FROM time_bucket(make_interval(secs => $1::int), time))*1000)::bigint AS timestamp,
+           SUM(sum_a)/SUM(samples)::double precision AS price_binance,
+           SUM(sum_b)/SUM(samples)::double precision AS price_coinbase,
+           SUM(sum_diff)/SUM(samples)::double precision AS diff,
+           SUM(sum_pct)/SUM(samples)::double precision AS diff_pct,
+           MAX(max_abs_diff_pct) AS max_abs_diff_pct, SUM(samples)::int AS samples
+    FROM parts GROUP BY 1 ORDER BY 1
+"""
+
+_TICK_ROLLUPS = """
+    WITH parts AS (
+        SELECT bucket AS time, source, open, high, low, close, price_sum, quantity, samples
+        FROM price_ticks_5s WHERE symbol = $3 AND bucket >= $4
+        UNION ALL
+        SELECT time, source, price, price, price, price, price, quantity, 1::bigint
+        FROM price_ticks WHERE symbol = $3 AND time >= $2 AND time < $4
+    )
+    SELECT (EXTRACT(EPOCH FROM time_bucket(make_interval(secs => $1::int), time))*1000)::bigint AS timestamp,
+           source, SUM(price_sum)/SUM(samples)::double precision AS price,
+           SUM(quantity) AS quantity, SUM(samples)::int AS samples,
+           first(open, time) AS open, MAX(high) AS high, MIN(low) AS low, last(close, time) AS close
+    FROM parts GROUP BY 1, source ORDER BY 1, source
+"""
+
+
 class PostgresHistory:
     def __init__(self, dsn: str, retention_days: int = 7):
         self.dsn, self.retention_days = dsn, retention_days
         self.pool: asyncpg.Pool | None = None
+        self._rollups_ready = False
 
     async def start(self):
         self.pool = await asyncpg.create_pool(self.dsn, min_size=1, max_size=5, timeout=5, command_timeout=10)
+        views_exist = await self.pool.fetchval("""
+            SELECT to_regclass('price_ticks_5s') IS NOT NULL
+               AND to_regclass('price_comparisons_5s') IS NOT NULL
+               AND to_regclass('schema_migrations') IS NOT NULL
+        """)
+        if views_exist:
+            self._rollups_ready = await self.pool.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = 4)"
+            )
 
     async def close(self):
         if self.pool:
@@ -212,6 +271,8 @@ class PostgresHistory:
              alert.threshold, alert.message, alert.model_dump_json())
 
     async def comparisons(self, minutes: int = 60, bucket_seconds: int = 5, symbol: str = "BTC") -> list[dict]:
+        if self._rollups_ready and bucket_seconds % 5 == 0:
+            return await self._fetch_rollups(_COMPARISON_ROLLUPS, minutes, bucket_seconds, symbol)
         rows = await self.pool.fetch("""
           SELECT (EXTRACT(EPOCH FROM time_bucket(make_interval(secs => $1::int),time))*1000)::bigint AS timestamp,
                  AVG(price_a) AS price_binance, AVG(price_b) AS price_coinbase,
@@ -223,6 +284,8 @@ class PostgresHistory:
         return [dict(row) for row in rows]
 
     async def ticks(self, minutes: int = 60, bucket_seconds: int = 5, symbol: str = "BTC") -> list[dict]:
+        if self._rollups_ready and bucket_seconds % 5 == 0:
+            return await self._fetch_rollups(_TICK_ROLLUPS, minutes, bucket_seconds, symbol)
         rows = await self.pool.fetch("""
           SELECT (EXTRACT(EPOCH FROM time_bucket(make_interval(secs => $1::int),time))*1000)::bigint AS timestamp,
                  source,AVG(price) AS price,SUM(quantity) AS quantity,COUNT(*)::int AS samples,
@@ -233,6 +296,26 @@ class PostgresHistory:
           GROUP BY 1,source ORDER BY 1,source
         """, bucket_seconds, minutes, symbol)
         return [dict(row) for row in rows]
+
+    async def _fetch_rollups(self, query: str, minutes: int, bucket_seconds: int, symbol: str) -> list[dict]:
+        cutoff = datetime.now(UTC) - timedelta(minutes=minutes)
+        # Keep one clock for both halves of the window, and pass concrete
+        # timestamps so TimescaleDB can exclude unrelated chunks.
+        partial_end = cutoff.replace(microsecond=0) + timedelta(seconds=5 - cutoff.second % 5)
+        rows = await self.pool.fetch(query, bucket_seconds, cutoff, symbol, partial_end)
+        return [dict(row) for row in rows]
+
+    async def binance_window_starts(self, symbols: tuple[str, ...], cutoff_ms: int) -> dict[str, dict]:
+        rows = await self.pool.fetch("""
+            SELECT requested.symbol, (EXTRACT(EPOCH FROM tick.time)*1000)::bigint AS timestamp, tick.price
+            FROM unnest($1::text[]) AS requested(symbol)
+            CROSS JOIN LATERAL (
+                SELECT time, price FROM price_ticks
+                WHERE symbol = requested.symbol AND source = 'binance' AND time >= $2
+                ORDER BY time LIMIT 1
+            ) tick
+        """, symbols, _datetime(cutoff_ms))
+        return {row["symbol"]: {"timestamp": row["timestamp"], "price": row["price"]} for row in rows}
 
     async def alerts(self, limit: int = 10, symbol: str = "BTC") -> list[dict]:
         rows = await self.pool.fetch(

@@ -164,6 +164,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "web_login": bool(settings.crosstick_login_username),
         }
 
+    @app.get("/api/market/overview")
+    async def market_overview(minutes: int = Query(60, ge=1, le=1440)):
+        return await app.state.market.market_overview(minutes)
+
     @app.get("/api/comparison/history")
     async def comparison_history(
         minutes: int = Query(60, ge=1, le=1440),

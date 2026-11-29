@@ -93,6 +93,17 @@ Untuk database TimescaleDB Fase 1 yang benar-benar pernah live:
 
 Setup biasa menolak upgrade legacy terkompresi sebelum mengubah baris, dengan instruksi persiapan eksplisit. Jika dekompresi terhenti, data tetap tersimpan; perbaiki kapasitas/layanan dan ulangi persiapan. Jika migrasi gagal, transaksi DDL dibatalkan. Compression yang sudah dinonaktifkan pada tahap persiapan dapat tetap nonaktif sampai setup berhasil dijalankan kembali. Pemulihan ke aplikasi Fase 1 dilakukan bersama restore backup pada volume terpisah, bukan menghapus data koin baru di volume aktif.
 
+### Ringkasan histori untuk grafik dan ekspor
+
+Migrasi 004 menambahkan dua continuous aggregate TimescaleDB untuk menyimpan ringkasan setiap 5 detik. Instalasi baru menjalankannya melalui `db.setup`. Untuk upgrade VM yang sudah berjalan, bangun image baru dan jalankan migrasi sebelum mengganti container API. Gunakan file Compose yang sama dengan instalasi Anda pada kedua perintah.
+
+```bash
+docker compose build api
+docker compose run --rm --no-deps api python -m db.history_rollups
+```
+
+Migrasi mengisi 26 jam histori dalam langkah maksimal 6 jam per ringkasan. Penanda versi dicatat setelah pengisian dan pemasangan jadwal selesai, sehingga perintah dapat diulang bila terhenti. Ringkasan diperbarui tiap menit dan memiliki retensi dua hari. API menggabungkan ringkasan dengan tick terbaru serta data mentah pada awal jendela yang jatuh di tengah bucket. Agregasi yang bukan kelipatan 5 detik tetap membaca data mentah. API versi sebelumnya bisa dijalankan kembali dengan tabel mentah yang sama.
+
 ## Verifikasi dan diagnosis
 
 ```powershell
