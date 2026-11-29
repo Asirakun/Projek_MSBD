@@ -43,10 +43,9 @@ class MarketService:
 
     async def market_overview(self, minutes: int) -> dict:
         symbols = self.settings.enabled_symbols
-        starts, latest = await asyncio.gather(
-            self.history.binance_window_starts(symbols, epoch_ms() - minutes * 60_000),
-            self.state.get_latest_binance(symbols),
-        )
+        starts = await self.history.binance_window_starts(symbols, epoch_ms() - minutes * 60_000)
+        # Read the quote after SQL so its freshness isn't reduced by the history query.
+        latest = await self.state.get_latest_binance(symbols)
         now = epoch_ms()
         assets = []
         for symbol in symbols:
