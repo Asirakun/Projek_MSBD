@@ -130,11 +130,20 @@ class SqliteHistory:
     async def ticks(self, minutes: int = 60, bucket_seconds: int = 5, symbol: str = "BTC") -> list[dict]:
         bucket_ms = bucket_seconds * 1000
         cursor = await self.db.execute("""
-          SELECT (timestamp / ?) * ? AS timestamp, source, AVG(price) AS price,
+          WITH ordered AS (
+            SELECT *, (timestamp / ?) * ? AS bucket,
+                   ROW_NUMBER() OVER (PARTITION BY (timestamp / ?), source ORDER BY timestamp) AS first_tick,
+                   ROW_NUMBER() OVER (PARTITION BY (timestamp / ?), source ORDER BY timestamp DESC) AS last_tick
+            FROM price_ticks WHERE timestamp >= ? AND symbol = ?
+          )
+          SELECT bucket AS timestamp, source, AVG(price) AS price,
+                 MAX(CASE WHEN first_tick = 1 THEN price END) AS open,
+                 MAX(price) AS high, MIN(price) AS low,
+                 MAX(CASE WHEN last_tick = 1 THEN price END) AS close,
                  SUM(quantity) AS quantity, COUNT(*) AS samples
-          FROM price_ticks WHERE timestamp >= ? AND symbol = ? GROUP BY (timestamp / ?), source
+          FROM ordered GROUP BY bucket, source
           ORDER BY timestamp, source
-        """, (bucket_ms, bucket_ms, epoch_ms() - minutes * 60_000, symbol, bucket_ms))
+        """, (bucket_ms, bucket_ms, bucket_ms, bucket_ms, epoch_ms() - minutes * 60_000, symbol))
         return [dict(row) for row in await cursor.fetchall()]
 
     async def alerts(self, limit: int = 10, symbol: str = "BTC") -> list[dict]:
@@ -216,7 +225,10 @@ class PostgresHistory:
     async def ticks(self, minutes: int = 60, bucket_seconds: int = 5, symbol: str = "BTC") -> list[dict]:
         rows = await self.pool.fetch("""
           SELECT (EXTRACT(EPOCH FROM time_bucket(make_interval(secs => $1::int),time))*1000)::bigint AS timestamp,
-                 source,AVG(price) AS price,SUM(quantity) AS quantity,COUNT(*)::int AS samples
+                 source,AVG(price) AS price,SUM(quantity) AS quantity,COUNT(*)::int AS samples,
+                 first(price, time) AS open,
+                 MAX(price) AS high, MIN(price) AS low,
+                 last(price, time) AS close
           FROM price_ticks WHERE time >= NOW()-make_interval(mins => $2::int) AND symbol=$3
           GROUP BY 1,source ORDER BY 1,source
         """, bucket_seconds, minutes, symbol)

@@ -27,6 +27,8 @@
   const lastTick = { binance: 0, coinbase: 0 };
   const emptyAlertTemplate = $("alertsList").firstElementChild.cloneNode(true);
   let chartPointer = null, paintQueued = false;
+  const interactiveCharts = { priceChart: new window.CrossTickChart("priceChart"), spreadChart: new window.CrossTickChart("spreadChart", true) };
+  let heatmapController = null;
 
   const fmtMoney = (value) => Number.isFinite(value) ? money.format(value) : "—";
   const fmtPct = (value, digits = 2) => Number.isFinite(value) ? `${value > 0 ? "+" : ""}${value.toFixed(digits).replace(".", ",")}%` : "—%";
@@ -219,6 +221,39 @@
     $("serviceStatus").replaceChildren(...rows.map(([label, value]) => { const row = document.createElement("div"); row.append(text("span", label), text("strong", value)); return row; }));
   }
 
+  async function loadMarketOverview() {
+    if (!availableAssets.length) return;
+    heatmapController?.abort();
+    const controller = heatmapController = new AbortController(), period = minutes;
+    $("heatmapCaption").textContent = `Perubahan ${rangeLabel(period)} · Binance · kotak setara · memuat…`;
+    await Promise.allSettled(availableAssets.map(async asset => {
+      const tile = document.querySelector(`[data-heat-asset="${asset.symbol}"]`);
+      try {
+        const [history, latest] = await Promise.all([
+          api(`/api/prices/history?symbol=${asset.symbol}&minutes=${period}&bucket_seconds=${timeRanges.get(period)}`, { signal: controller.signal }),
+          api(`/api/prices/latest?symbol=${asset.symbol}`, { signal: controller.signal }),
+        ]);
+        if (controller.signal.aborted) return;
+        const ticks = history.points.filter(p => p.source === "binance").sort((a,b) => a.timestamp-b.timestamp);
+        const first = ticks[0]?.open ?? ticks[0]?.price, last = latest.prices.binance;
+        const fresh = last.source_timestamp && latest.server_timestamp-last.source_timestamp < latest.stale_threshold_ms;
+        const change = first && fresh && ticks.length > 1 ? (last.price-first)/first*100 : null;
+        tile.querySelector(".heatmap-change").textContent = fmtPct(change);
+        tile.querySelector(".heatmap-price").textContent = fmtMoney(last.price);
+        tile.querySelector(".heatmap-state").textContent = !fresh ? "Data basi / menunggu" : change === null ? "Menunggu histori" : `${latest.simulated ? "Simulasi" : "Binance / USDT"} · ${rangeLabel(period)}`;
+        tile.style.backgroundColor = !Number.isFinite(change) || Math.abs(change)<.005 ? "#29313f" : `hsl(${change>0 ? 161 : 346} 58% ${Math.min(42,22+Math.abs(change)*18)}%)`;
+        tile.dataset.change = Number.isFinite(change) ? String(change) : "";
+      } catch (error) {
+        if (error.name === "AbortError") return;
+        tile.querySelector(".heatmap-change").textContent = "—%";
+        tile.querySelector(".heatmap-price").textContent = "Tidak tersedia";
+        tile.querySelector(".heatmap-state").textContent = "Mencoba kembali otomatis";
+        tile.style.backgroundColor = "#29313f"; tile.dataset.change = "";
+      }
+    }));
+    if (!controller.signal.aborted) $("heatmapCaption").textContent = `Perubahan ${rangeLabel(period)} · Binance · kotak setara · pembaruan 15 dtk`;
+  }
+
   async function loadHistory({ reportError = false } = {}) {
     if (historyLoading) historyController?.abort();
     historyController = new AbortController();
@@ -236,6 +271,9 @@
       for (const point of prices.points) {
         if (!buckets.has(point.timestamp)) buckets.set(point.timestamp, { timestamp: point.timestamp });
         buckets.get(point.timestamp)[point.source] = point.price;
+        if ([point.open, point.high, point.low, point.close].every(Number.isFinite)) {
+          buckets.get(point.timestamp)[point.source + "Candle"] = point;
+        }
       }
       pricePoints = [...buckets.values()].sort((a, b) => a.timestamp - b.timestamp);
       spreadPoints = comparisons.points;
@@ -282,68 +320,11 @@
   }
 
   function drawChart(id, points, isSpread) {
-    const surface = prepareCanvas($(id)); if (!surface) return;
-    const { ctx, width, height } = surface;
-    const pad = { left: 12, right: isSpread ? 64 : 82, top: 15, bottom: 29 };
-    const plot = { x: pad.left, y: pad.top, width: width - pad.left - pad.right, height: height - pad.top - pad.bottom };
-    if (plot.width <= 0) return;
-    const allValues = points.flatMap(p => isSpread ? [p.diff_pct] : [p.binance, p.coinbase]).filter(Number.isFinite);
-    if (isSpread) allValues.push(snapshot?.threshold || 0.5, -(snapshot?.threshold || 0.5), 0);
-    let low = allValues.length ? Math.min(...allValues) : 0, high = allValues.length ? Math.max(...allValues) : 1;
-    const extra = Math.max((high - low) * 0.18, isSpread ? 0.03 : 5); low -= extra; high += extra;
-    const now = snapshot ? snapshot.server_timestamp : Date.now();
-    const end = Math.max(now, points.at(-1)?.timestamp || now), start = end - minutes * 60000;
-    const timeFormatter = minutes >= 720 || chartDay.format(start) !== chartDay.format(end) ? datedChartClock : chartClock;
-    const x = timestamp => plot.x + (timestamp - start) / (end - start) * plot.width;
-    const y = value => plot.y + plot.height - (value - low) / (high - low) * plot.height;
-    ctx.font = "12px 'Segoe UI',sans-serif"; ctx.textBaseline = "middle"; ctx.lineWidth = 1;
-    for (let i = 0; i <= 4; i++) {
-      const value = low + (high - low) * (4 - i) / 4, py = y(value);
-      ctx.strokeStyle = colors.grid; ctx.setLineDash([3, 5]); ctx.beginPath(); ctx.moveTo(plot.x, py); ctx.lineTo(plot.x + plot.width, py); ctx.stroke(); ctx.setLineDash([]);
-      ctx.fillStyle = colors.label; ctx.textAlign = "left"; ctx.fillText(isSpread ? `${value.toFixed(2)}%` : money.format(value), plot.x + plot.width + 11, py);
-    }
-    ctx.fillStyle = colors.label;
-    const labelCount = width < 450 ? (timeFormatter === datedChartClock ? 2 : 3) : 5;
-    for (let i = 0; i < labelCount; i++) {
-      const timestamp = start + (end - start) * i / (labelCount - 1);
-      ctx.textAlign = i === 0 ? "left" : i === labelCount - 1 ? "right" : "center";
-      ctx.fillText(timeFormatter.format(new Date(timestamp)), x(timestamp), height - 10);
-    }
-    ctx.save(); ctx.beginPath(); ctx.rect(plot.x, plot.y - 3, plot.width + 1, plot.height + 6); ctx.clip();
-    if (isSpread) {
-      const threshold = snapshot?.threshold || 0.5;
-      ctx.fillStyle = "#a8cd7810"; ctx.fillRect(plot.x, y(threshold), plot.width, y(-threshold) - y(threshold));
-      ctx.strokeStyle = colors.threshold; ctx.lineWidth = 1; ctx.setLineDash([4, 5]);
-      for (const value of [threshold, -threshold]) { ctx.beginPath(); ctx.moveTo(plot.x, y(value)); ctx.lineTo(plot.x + plot.width, y(value)); ctx.stroke(); }
-      ctx.strokeStyle = "#536047"; ctx.setLineDash([2, 4]); ctx.beginPath(); ctx.moveTo(plot.x, y(0)); ctx.lineTo(plot.x + plot.width, y(0)); ctx.stroke(); ctx.setLineDash([]);
-    }
-    for (const series of isSpread ? ["diff_pct"] : ["binance", "coinbase"]) {
-      ctx.beginPath(); let connected = false, previousTimestamp = 0;
-      const stroke = series === "coinbase" ? colors.coinbase : colors.binance;
-      for (const point of points) {
-        const value = point[series];
-        if (!Number.isFinite(value) || point.timestamp < start) { connected = false; continue; }
-        const px = x(point.timestamp), py = y(value);
-        if (!connected || point.timestamp - previousTimestamp > bucketSeconds() * 3000) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-        connected = true; previousTimestamp = point.timestamp;
-      }
-      ctx.strokeStyle = stroke; ctx.lineWidth = isSpread ? 1.6 : 1.8; ctx.lineJoin = "round"; ctx.stroke();
-      const last = points.at(-1);
-      if (last && Number.isFinite(last[series]) && end - last.timestamp < bucketSeconds() * 2000) { ctx.beginPath(); ctx.arc(x(last.timestamp), y(last[series]), 2.8, 0, Math.PI * 2); ctx.fillStyle = stroke; ctx.fill(); }
-    }
-    if (chartPointer?.id === id && points.length) {
-      const targetTime = start + (chartPointer.x - plot.x) / plot.width * (end - start);
-      const point = points.reduce((nearest, p) => Math.abs(p.timestamp - targetTime) < Math.abs(nearest.timestamp - targetTime) ? p : nearest);
-      const px = x(point.timestamp);
-      ctx.strokeStyle = "#576477"; ctx.lineWidth = 1; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(px, plot.y); ctx.lineTo(px, plot.y + plot.height); ctx.stroke(); ctx.setLineDash([]);
-      const tooltip = $(isSpread ? "spreadTooltip" : "priceTooltip");
-      const rows = [text("strong", timeFormatter.format(new Date(point.timestamp)) + " WIB")];
-      if (isSpread) rows.push(text("span", `Selisih ${fmtPct(point.diff_pct, 3)}`));
-      else { rows.push(text("span", `Binance ${fmtMoney(point.binance)}`), text("span", `Coinbase ${fmtMoney(point.coinbase)}`)); }
-      tooltip.replaceChildren(...rows); tooltip.hidden = false;
-      tooltip.style.left = Math.max(2, Math.min(width - 170, px + 12)) + "px";
-    }
-    ctx.restore();
+    interactiveCharts[id].render({
+      points, symbol: selectedSymbol, minutes, bucket: bucketSeconds(),
+      now: snapshot?.server_timestamp || Date.now(), threshold: snapshot?.threshold || .5,
+      key: selectedSymbol + ":" + minutes,
+    });
   }
 
   function drawSpark(source) {
@@ -355,16 +336,13 @@
     ctx.strokeStyle = colors[source]; ctx.lineWidth = 1.3; ctx.stroke();
   }
 
-  for (const [id, tooltipId] of [["priceChart", "priceTooltip"], ["spreadChart", "spreadTooltip"]]) {
-    $(id).addEventListener("pointermove", event => { chartPointer = { id, x: event.clientX - $(id).getBoundingClientRect().left }; schedulePaint(); });
-    $(id).addEventListener("pointerleave", () => { chartPointer = null; $(tooltipId).hidden = true; schedulePaint(); });
-  }
   $("timeRangeSelect").addEventListener("change", event => {
     minutes = Number(event.target.value);
     $("historyCaption").textContent = `${rangeLabel(minutes)} terakhir · WIB`;
     updateURL();
     chartPointer = null; $("priceTooltip").hidden = true; $("spreadTooltip").hidden = true;
     loadHistory({ reportError: true });
+    loadMarketOverview();
   });
 
   function openSettings() {
@@ -399,7 +377,7 @@
   $("pauseButton").addEventListener("click", () => demoScenario($("pauseButton").dataset.paused === "true" ? "resume" : "pause", $("pauseButton")));
   $("refreshButton").addEventListener("click", async () => {
     $("refreshButton").disabled = true;
-    await Promise.allSettled([loadHistory({ reportError: true }), loadHealth()]);
+    await Promise.allSettled([loadHistory({ reportError: true }), loadHealth(), loadMarketOverview()]);
     try { const next = await api("/api/prices/latest"); if (next.symbol === selectedSymbol) { snapshot = next; lastReceivedAt = Date.now(); renderSnapshot(); } toast("Data diperbarui"); } catch (error) { toast(error.message, true); }
     $("refreshButton").disabled = false;
   });
@@ -438,6 +416,7 @@
     $("assetName").textContent = asset.name; $("assetTicker").textContent = asset.symbol;
     $("assetGlyph").textContent = asset.glyph; $("assetGlyph").style.backgroundColor = asset.color;
     $("assetSelect").value = selectedSymbol;
+    document.querySelectorAll("[data-heat-asset]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.heatAsset === selectedSymbol)));
     $("binancePair").textContent = `${asset.symbol}/USDT`; $("coinbasePair").textContent = `${asset.symbol}/USD`;
     $("quantityHeader").textContent = `Volume (${asset.symbol})`; $("footerSymbol").textContent = asset.symbol;
     $("priceChartSubtitle").textContent = `${asset.name} · harga dalam USD`;
@@ -475,7 +454,7 @@
     const symbol = url.searchParams.get("symbol") || selectedSymbol;
     if (symbol !== selectedSymbol || !snapshot) switchAsset(availableAssets.some(a => a.symbol === symbol) ? symbol : availableAssets[0].symbol, false);
     else loadHistory();
-    renderPage(); updateURL(true);
+    renderPage(); updateURL(true); loadMarketOverview();
   }
 
   document.querySelectorAll(".nav-item[data-route]").forEach(link => link.addEventListener("click", event => {
@@ -496,6 +475,7 @@
   new ResizeObserver(schedulePaint).observe($("priceChartContainer"));
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { connect(); loadHistory(); loadHealth(); } });
   setInterval(renderFreshness, 250);
+  setInterval(() => { if (!document.hidden && pageName === "overview") loadMarketOverview(); }, 15000);
   setInterval(() => { if (!document.hidden && !["news", "simulation"].includes(pageName)) loadHistory(); }, 5000);
   setInterval(() => { if (!document.hidden) loadHealth(); }, 10000);
   async function bootstrap() {
@@ -507,6 +487,15 @@
       $("assetCount").textContent = availableAssets.length;
       $("assetSelect").replaceChildren(...availableAssets.map(asset => { const option = document.createElement("option"); option.value = asset.symbol; option.textContent = `${asset.name} (${asset.symbol})`; return option; }));
       $("assetList").replaceChildren(...availableAssets.map(asset => { const button = document.createElement("button"); button.type = "button"; button.className = "asset-row"; button.dataset.asset = asset.symbol; button.setAttribute("aria-label", `Pilih ${asset.name}`); const glyph = text("span", asset.glyph, "bitcoin-icon"); glyph.style.backgroundColor = asset.color; const label = text("span", asset.name); label.append(text("small", `${asset.symbol} / USD`)); button.append(glyph, label); button.addEventListener("click", () => switchAsset(asset.symbol)); return button; }));
+      $("marketHeatmap").replaceChildren(...availableAssets.map(asset => {
+        const button = text("button", "", "heatmap-tile");
+        button.type = "button"; button.dataset.heatAsset = asset.symbol;
+        button.setAttribute("aria-label", `Lihat grafik ${asset.name}`);
+        button.append(text("span", asset.name, "heatmap-name"), text("strong", asset.symbol),
+          text("span", "—", "heatmap-change"), text("span", "Memuat…", "heatmap-price"), text("span", "Binance / USDT", "heatmap-state"));
+        button.addEventListener("click", () => switchAsset(asset.symbol));
+        return button;
+      }));
       readURL();
     } catch (error) { $("modeDescription").textContent = "Katalog koin belum tersedia. Mencoba kembali…"; setConnection(false); setTimeout(bootstrap, 5000); }
   }

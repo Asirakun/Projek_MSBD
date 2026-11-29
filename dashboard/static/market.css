@@ -1,0 +1,74 @@
+/* Market overview and chart interactions, shared with the existing dashboard. */
+:root{--market-up:#21d6a1;--market-down:#ff5477}
+.market-heatmap{display:none;flex-shrink:0;border:1px solid var(--line);border-radius:8px;background:#10141b;overflow:hidden}
+body[data-page=overview] .market-heatmap{display:block}
+.heatmap-heading,.heatmap-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px}
+.heatmap-heading h2{font-size:14px;margin:0}.heatmap-heading p,.heatmap-footer{font-size:12px;color:var(--muted);margin:0}
+.heatmap-heading>div{display:flex;align-items:center;gap:12px}.heatmap-badge{font-size:12px;color:#c4cddb;background:#202833;padding:3px 9px;border-radius:4px;white-space:nowrap}
+.heatmap-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px;background:#0a0d12;padding:2px}
+.heatmap-tile{position:relative;min-width:0;min-height:124px;padding:14px 18px;border:2px solid transparent;background:#29313f;color:#f4f7fa;text-align:left;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;transition:background .3s}
+.heatmap-tile:hover{filter:brightness(1.15)}.heatmap-tile[aria-pressed=true]{border-color:#f2f6fc}.heatmap-tile:focus-visible{outline:3px solid #f3d179;outline-offset:-5px}
+.heatmap-tile .heatmap-name{font-size:12px;color:#eef2f8}.heatmap-tile strong{font-size:28px;line-height:1.2;letter-spacing:-1px}.heatmap-change{position:absolute;right:18px;top:40px;font-size:24px;font-weight:650;font-variant-numeric:tabular-nums}.heatmap-price{font-size:14px;margin-top:6px}.heatmap-tile .heatmap-state{font-size:12px;opacity:.85;margin-top:3px}
+.heatmap-scale{display:flex;align-items:center;gap:7px;white-space:nowrap}.heatmap-scale i{width:62px;height:6px;background:linear-gradient(90deg,#cd3053,#29313f,#10a879);border-radius:2px}
+body[data-page=overview] main{overflow-y:auto;scrollbar-width:thin;scrollbar-color:#394659 transparent}
+body[data-page=overview] #routeContent{flex:1 0 370px;min-height:370px;margin-bottom:2px}
+.chart-tools{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin:10px 16px 0}
+.chart-tools-group{display:flex;align-items:center;gap:4px;flex-wrap:wrap}.chart-tools button,.chart-tools select{font:inherit;font-size:13px;color:#c3cddd;background:#181f29;border:1px solid #354052;border-radius:4px;min-height:30px;padding:3px 10px}
+.chart-tools button:hover{background:#293546;color:white}.chart-tools button[aria-pressed=true]{color:#d6f9bb;background:#283b24;border-color:#587b43}.chart-tools label{color:var(--muted);font-size:13px}.chart-tools button:focus-visible,.chart-tools select:focus-visible{outline:2px solid #b5ef65;outline-offset:2px}.chart-tools select{appearance:none;padding-right:26px;background:#181f29 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%2399a5b8'%3E%3Cpath d='m2 4 4 4 4-4'/%3E%3C/svg%3E") right 8px center no-repeat}
+.interactive-chart{cursor:crosshair;touch-action:none;outline-offset:-3px}.interactive-chart:active{cursor:grabbing}.interactive-chart:focus-visible{outline:2px solid #82a1ff}
+.chart-readout{padding:5px 16px 0;min-height:26px;color:#adb9cc;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:0}
+.chart-gesture-hint{font-size:12px;color:var(--muted);margin:0 16px 5px;flex-shrink:0}.chart-tooltip{width:max-content;max-width:calc(100% - 8px);font-size:12px;pointer-events:none;z-index:3;top:8px}.chart-tooltip strong{display:block}.chart-tooltip span{display:block}.chart-tooltip[hidden]{display:none}
+@media(max-width:1200px){.heatmap-change{position:static;font-size:20px;line-height:1.2;margin-top:4px}.heatmap-tile{min-height:132px;padding:12px}.heatmap-tile strong{font-size:24px}.heatmap-heading>div{gap:6px}.heatmap-heading p{display:none}}
+@media(max-width:960px){body[data-page=overview] main{overflow:visible}body[data-page=overview] #routeContent{flex:none;height:auto;min-height:0}.chart-panel{height:460px}.spread-panel{height:380px}.heatmap-footer{flex-wrap:wrap}.heatmap-tile{padding:10px;min-height:145px}.heatmap-tile strong{font-size:22px}.heatmap-change{font-size:19px}.heatmap-price{font-size:12px}.heatmap-tile .heatmap-state{font-size:12px}.chart-tools{margin-left:10px;margin-right:10px}.chart-tools button{padding:3px 8px}.chart-legend{flex-wrap:wrap}.heatmap-heading{padding:9px 10px}.chart-gesture-hint{line-height:1.5}}
+
+/* Price comparison above the chart, with the heatmap in a compact right column. */
+body[data-page=overview] main{gap:10px;padding-top:12px}
+body[data-page=overview] .page-heading h1{font-size:22px}
+body[data-page=overview] .page-heading p{display:none}
+body[data-page=overview] #routeContent{grid-template-columns:minmax(0,1fr) 244px;gap:14px;flex:none;height:calc(100dvh - 355px);min-height:460px}
+body[data-page=overview] .insights-stack{display:none}
+#pricePanel{background:#090c11;border-color:#29323f;border-radius:6px;overflow:hidden}
+#pricePanel>.panel-heading,#pricePanel>.chart-legend{display:none}
+#priceTools{margin:0;padding:9px 12px;border-bottom:1px solid #242d39;background:#10151d;flex-shrink:0}
+#priceTools button,#priceTools select{font-size:13px;min-height:30px}
+#priceChartContainer{margin:0;position:relative;overflow:hidden}
+#priceReadout{position:absolute;top:9px;left:14px;right:100px;z-index:2;padding:0;min-height:0;pointer-events:none;font-size:13px;line-height:1.7;white-space:normal}
+.candle-heading{display:flex;flex-wrap:wrap;align-items:center;gap:5px 12px;color:#dce3ed;font-variant-numeric:tabular-nums}
+.candle-heading strong{font-weight:650}.candle-heading .ohlc-values{color:var(--market-up)}.candle-heading .ohlc-values.down{color:var(--market-down)}
+.candle-indicators{display:flex;flex-wrap:wrap;gap:4px 18px;color:#8c98ab;font-size:12px}.candle-indicators .sma-value{color:#9182ff}
+#priceTooltip{top:75px;background:#131a24ee;border:1px solid #3b4658}
+#pricePanel .chart-gesture-hint{margin:0;padding:5px 14px;border-top:1px solid #202935;font-size:12px}
+#pricePanel .chart-footer{background:#10151d;padding:5px 14px;font-size:12px}
+body[data-page=overview] .market-heatmap{display:flex;flex-direction:column;height:100%;min-width:0}
+body[data-page=overview] .heatmap-grid{grid-template-columns:1fr;grid-template-rows:repeat(3,minmax(0,1fr));flex:1;min-height:0}
+body[data-page=overview] .heatmap-heading{flex-wrap:wrap;padding:11px 12px;gap:6px}
+body[data-page=overview] .heatmap-heading p{display:none}
+body[data-page=overview] .heatmap-badge{padding:0;background:none;color:var(--muted)}
+body[data-page=overview] .heatmap-footer{flex-wrap:wrap;padding:9px 12px;gap:7px;line-height:1.6}
+body[data-page=overview] .heatmap-tile{min-height:0;padding:10px 14px}
+body[data-page=overview] .heatmap-tile strong{font-size:28px}
+body[data-page=overview] .heatmap-change{position:absolute;top:50%;right:14px;transform:translateY(-50%);font-size:23px;margin:0}
+body[data-page=overview] .heatmap-name{display:block}
+body[data-page=overview] .heatmap-price{font-size:14px;margin-top:5px}
+body[data-page=overview] .price-card{padding-top:9px}
+body[data-page=overview] .price-card-bottom{height:28px}
+body[data-page=overview] .price-value{font-size:24px}
+body[data-page=overview] .card-top{margin-bottom:5px}
+@media(max-width:960px){
+  body[data-page=overview] #routeContent{height:auto;min-height:0;display:block}
+  body[data-page=overview] .charts-stack{height:650px}
+  body[data-page=overview] #pricePanel{height:100%}
+  body[data-page=overview] .market-heatmap{height:auto;margin-top:14px}
+  body[data-page=overview] .heatmap-grid{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:auto;flex:none}
+  #priceTools{gap:6px;padding:8px}
+  #priceTools .chart-tools-group{gap:4px}
+  #priceTools label{font-size:12px}
+  #priceReadout{left:9px;right:78px;font-size:12px}
+  .candle-heading{gap:1px 8px}.candle-heading .ohlc-values{font-size:12px}
+  body[data-page=overview] .heatmap-tile{padding:9px;min-height:108px}
+  body[data-page=overview] .heatmap-change{position:static;transform:none;font-size:18px}
+  body[data-page=overview] .heatmap-tile strong{font-size:22px}
+  body[data-page=overview] .heatmap-price{font-size:12px}
+  body[data-page=overview] .page-heading h1{font-size:21px}
+  body[data-page=history] #pricePanel{min-height:600px}
+}

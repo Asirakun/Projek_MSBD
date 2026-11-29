@@ -42,6 +42,30 @@ async def test_stale_records_do_not_pollute_aggregated_discrepancy():
     await history.close()
 
 
+async def test_candles_use_time_order_and_keep_sources_and_assets_separate():
+    history = SqliteHistory(":memory:")
+    await history.start()
+    start = (epoch_ms() // 60_000 - 1) * 60_000
+    try:
+        # Deliberately insert out of order; open/close must not be min/max or arrival order.
+        for offset, price in [(4000, 105), (2000, 90), (1000, 100), (3000, 120)]:
+            await history.write_tick(tick("binance", price, start + offset))
+        await history.write_tick(tick("coinbase", 999, start + 1000))
+        await history.write_tick(tick("binance", 222, start + 1000).model_copy(update={"symbol": "ETH"}))
+        await history.write_tick(tick("binance", 110, start + 61_000))
+        points = await history.ticks(5, 60, "BTC")
+        candle = next(p for p in points if p["source"] == "binance" and p["timestamp"] == start)
+        assert {k: candle[k] for k in ["open", "high", "low", "close"]} == {"open": 100, "high": 120, "low": 90, "close": 105}
+        assert candle["price"] == 103.75 and candle["samples"] == 4
+        assert candle["quantity"] == 0.04
+        single = next(p for p in points if p["timestamp"] == start + 60_000)
+        assert single["open"] == single["high"] == single["low"] == single["close"] == 110
+        assert (await history.ticks(5, 60, "ETH"))[0]["open"] == 222
+        assert await history.ticks(5, 60, "SOL") == []
+    finally:
+        await history.close()
+
+
 async def test_local_retention_removes_expired_records():
     history = SqliteHistory(":memory:", retention_days=7)
     await history.start()
